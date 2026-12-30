@@ -2,12 +2,20 @@ use super::*;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Stroke};
 
 const SIDE: f32 = 180.0;
+const CLIP_COLORS: [Color32; 3] = [
+    Color32::from_rgb(60, 105, 225),
+    Color32::from_rgb(20, 145, 120),
+    Color32::from_rgb(150, 80, 200),
+];
 const ACCENT: Color32 = Color32::from_rgb(110, 140, 255);
-const PANEL: Color32 = Color32::from_rgb(24, 27, 36);
 
-pub fn theme(ctx: &egui::Context) {
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = PANEL;
+pub fn theme(ctx: &egui::Context, light: bool) {
+    let rgb = Color32::from_rgb;
+    let mut v = if light { egui::Visuals::light() } else { egui::Visuals::dark() };
+    v.panel_fill = if light { rgb(238, 240, 246) } else { rgb(24, 27, 36) };
+    v.extreme_bg_color = if light { Color32::WHITE } else { rgb(14, 16, 23) };
+    v.faint_bg_color = if light { rgb(218, 222, 234) } else { rgb(36, 40, 54) };
+    v.warn_fg_color = if light { rgb(205, 105, 0) } else { Color32::YELLOW }; // cursor
     v.selection.bg_fill = ACCENT.gamma_multiply(0.6);
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
         w.rounding = 8.0.into();
@@ -23,7 +31,7 @@ fn meter(ui: &mut egui::Ui, label: &str, peak: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(180.0, 10.0), Sense::hover());
     let level = ((db(peak) + 60.0) / 60.0).clamp(0.0, 1.0);
     let color = if peak > 0.89 { Color32::RED } else { Color32::from_rgb(70, 215, 140) };
-    ui.painter().rect_filled(r, 5.0, Color32::from_gray(45));
+    ui.painter().rect_filled(r, 5.0, ui.visuals().widgets.inactive.bg_fill);
     let fill = Rect::from_min_size(r.min, vec2(r.width() * level, r.height()));
     ui.painter().rect_filled(fill, 5.0, color);
 }
@@ -76,6 +84,10 @@ impl App {
 
     fn menus(&mut self, ui: &mut egui::Ui) {
         egui::menu::bar(ui, |ui| {
+            if ui.button(if self.light { "🌙 Escuro" } else { "☀ Claro" }).clicked() {
+                self.light = !self.light;
+                theme(ui.ctx(), self.light);
+            }
             ui.menu_button("Arquivo", |ui| {
                 if ui.button("Importar WAV…").clicked() { ui.close_menu(); self.import(); }
                 if ui.button("Exportar mixagem…").clicked() { ui.close_menu(); self.export(); }
@@ -121,7 +133,7 @@ impl App {
                 let b = egui::Button::new(RichText::new(icon).size(22.0).color(color));
                 ui.add(b.min_size(vec2(46.0, 40.0))).on_hover_text(tip).clicked()
             };
-            let white = Color32::WHITE;
+            let white = ui.visuals().strong_text_color();
             if big(ui, "⏸", white, "Pausar") { self.pause(); }
             if big(ui, "▶", Color32::from_rgb(70, 215, 140), "Tocar (Espaço)") { self.stop(); self.start(); }
             if big(ui, "⏹", white, "Parar") { self.stop(); }
@@ -185,7 +197,7 @@ impl App {
             let p = p.with_clip_rect(r);
             let rate = self.rate.max(1) as f32;
             let to_x = |f: f32| r.left() + (f - view as f32) / span as f32 * r.width();
-            p.rect_filled(r, 6.0, Color32::from_rgb(36, 40, 54));
+            p.rect_filled(r, 6.0, ui.visuals().faint_bg_color);
             if self.sel.1 > self.sel.0 {
                 let s = Rect::from_min_max(pos2(to_x(self.sel.0 as f32), r.top()), pos2(to_x(self.sel.1 as f32), r.bottom()));
                 p.rect_filled(s, 0.0, ACCENT.gamma_multiply(0.4));
@@ -204,7 +216,7 @@ impl App {
                         Stroke::new(1.0_f32, Color32::DARK_GRAY));
                 }
                 p.text(pos2(x + 3.0, r.top() + 3.0), Align2::LEFT_TOP,
-                    format!("{}:{:04.1}", (t / 60.0) as u32, t % 60.0), FontId::monospace(11.0), Color32::LIGHT_GRAY);
+                    format!("{}:{:04.1}", (t / 60.0) as u32, t % 60.0), FontId::monospace(11.0), ui.visuals().text_color());
                 n += 1.0;
             }
             let frame = |x: f32| view + (((x - r.left()) / r.width()).clamp(0.0, 1.0) * span as f32) as usize;
@@ -219,7 +231,7 @@ impl App {
                 }
             }
             let x = to_x(head as f32);
-            let color = if free { Color32::YELLOW } else { Color32::from_rgb(255, 85, 95) };
+            let color = if free { ui.visuals().warn_fg_color } else { Color32::from_rgb(255, 85, 95) };
             p.vline(x, r.y_range(), Stroke::new(2.0_f32, color));
             p.add(egui::Shape::convex_polygon(
                 vec![pos2(x - 7.0, r.top()), pos2(x + 7.0, r.top()), pos2(x, r.top() + 11.0)],
@@ -258,7 +270,7 @@ impl App {
             });
             let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 110.0), Sense::hover());
             let r = resp.rect;
-            p.rect_filled(r, 8.0, Color32::from_rgb(40, 16, 20));
+            p.rect_filled(r, 8.0, Color32::from_rgb(255, 60, 70).gamma_multiply(0.15));
             let per = (self.rate.max(1) as f32 / 100.0).max(1.0);
             for x in 0..r.width() as usize {
                 let f = |x: usize| (view + x * span / r.width() as usize).saturating_sub(rec.at);
@@ -271,7 +283,7 @@ impl App {
                     Stroke::new(1.0_f32, Color32::from_rgb(255, 100, 110)));
             }
             let x = r.left() + (self.head() as f32 - view as f32) / span as f32 * r.width();
-            p.with_clip_rect(r).vline(x, r.y_range(), Stroke::new(2.0_f32, Color32::YELLOW));
+            p.with_clip_rect(r).vline(x, r.y_range(), Stroke::new(2.0_f32, ui.visuals().warn_fg_color));
         });
     }
 
@@ -294,14 +306,14 @@ impl App {
                 ui.strong("MASTER");
                 ui.add(egui::Slider::new(&mut self.master_db, -30.0..=12.0).text("dB"));
                 let peak = db(self.master.peak * gain);
-                let color = if peak > -1.0 { Color32::RED } else { Color32::LIGHT_GRAY };
+                let color = if peak > -1.0 { Color32::RED } else { ui.visuals().text_color() };
                 ui.small(format!("{:.1} LUFS", self.master.lufs + self.master_db));
                 ui.colored_label(color, format!("pico {:.1} dBFS", peak));
             });
             ui.vertical(|ui| meter(ui, "Saída", self.output_peak() * gain));
             let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 70.0), Sense::click());
             let r = resp.rect;
-            p.rect_filled(r, 8.0, Color32::from_rgb(14, 16, 23));
+            p.rect_filled(r, 8.0, ui.visuals().extreme_bg_color);
             let n = self.master.peaks.len().max(1) as f32;
             for (i, v) in self.master.peaks.iter().enumerate() {
                 let h = (v * gain).min(1.0) * 33.0;
@@ -310,7 +322,7 @@ impl App {
             }
             let total = self.longest().max(1) as f32;
             let x = r.left() + (self.head() as f32 / total).min(1.0) * r.width();
-            p.vline(x, r.y_range(), Stroke::new(2.0_f32, Color32::YELLOW));
+            p.vline(x, r.y_range(), Stroke::new(2.0_f32, ui.visuals().warn_fg_color));
             if let Some(m) = resp.interact_pointer_pos().filter(|_| resp.clicked()) {
                 self.seek(((m.x - r.left()) / r.width() * total) as usize);
             }
@@ -377,10 +389,15 @@ impl App {
                         }
                     }
                     let p = p.with_clip_rect(r);
-                    p.rect_filled(r, 8.0, Color32::from_rgb(14, 16, 23));
+                    p.rect_filled(r, 8.0, ui.visuals().extreme_bg_color);
                     if self.active == i {
                         let s = Rect::from_min_max(pos2(to_x(self.sel.0), r.top()), pos2(to_x(self.sel.1), r.bottom()));
                         p.rect_filled(s, 0.0, ACCENT.gamma_multiply(0.25));
+                    }
+                    for (k, &(s, e)) in self.tracks[i].clips.iter().enumerate() {
+                        let x = |f: usize| r.left() + (f as f32 - view as f32) / span as f32 * r.width();
+                        let body = Rect::from_min_max(pos2(x(s), r.top()), pos2(x(e), r.bottom()));
+                        p.rect_filled(body, 6.0, CLIP_COLORS[k % 3].gamma_multiply(0.22));
                     }
                     let au = &self.tracks[i].audio;
                     let lane = r.height() / au.ch as f32;
@@ -399,19 +416,27 @@ impl App {
                     }
                     let boxed = |s: usize, e: usize| Rect::from_min_max(pos2(to_x(s), r.top()), pos2(to_x(e), r.bottom()));
                     for (k, &(s, e)) in self.tracks[i].clips.iter().enumerate() {
-                        let b = boxed(s, e);
+                        let color = CLIP_COLORS[k % 3];
+                        // a folga de 2 px de cada lado separa clipes encostados
+                        let b = boxed(s, e).shrink2(vec2(2.0, 1.0));
+                        if !b.is_positive() { continue; }
                         let head = Rect::from_min_size(b.min, vec2(b.width(), 18.0));
-                        p.rect_filled(head, 4.0, ACCENT.gamma_multiply(0.45));
-                        p.with_clip_rect(head.intersect(r)).text(head.left_center() + vec2(5.0, 0.0),
-                            Align2::LEFT_CENTER, format!("✋ Clipe {}", k + 1), FontId::proportional(11.0), Color32::WHITE);
-                        p.rect_stroke(b, 4.0, Stroke::new(1.0_f32, Color32::from_gray(140)));
+                        p.rect_filled(head, 4.0, color);
+                        let label = format!("✋ Clipe {}  •  {:.1}s", k + 1, (e - s) as f32 / self.rate.max(1) as f32);
+                        p.with_clip_rect(head.intersect(r)).text(head.left_center() + vec2(8.0, 0.0),
+                            Align2::LEFT_CENTER, label, FontId::proportional(11.0), Color32::WHITE);
+                        p.rect_stroke(b, 6.0, Stroke::new(2.0_f32, color));
+                        // barras grossas marcam o começo e o fim
+                        for x in [b.left() + 2.0, b.right() - 2.0] {
+                            p.vline(x, b.y_range(), Stroke::new(4.0_f32, color));
+                        }
                     }
                     if let Some((t, k, grab)) = self.drag {
                         if let (true, Some(x)) = (t == i, ui.input(|i| i.pointer.latest_pos()).map(|m| m.x)) {
                             if let Some(&(s, e)) = self.tracks[i].clips.get(k) {
                                 let want = frame(x).saturating_sub(grab);
                                 let to = clips::free_pos(&self.tracks[i].clips, e - s, want, Some(k));
-                                p.rect_stroke(boxed(to, to + e - s), 4.0, Stroke::new(2.0_f32, Color32::YELLOW));
+                                p.rect_stroke(boxed(to, to + e - s), 4.0, Stroke::new(2.0_f32, ui.visuals().warn_fg_color));
                                 if resp.drag_stopped() {
                                     self.drag = None;
                                     self.move_clip(i, k, to);
@@ -419,8 +444,8 @@ impl App {
                             }
                         }
                     }
-                    p.vline(to_x(self.sel.0), r.y_range(), Stroke::new(1.0_f32, Color32::WHITE));
-                    if let Some(pos) = playing { p.vline(to_x(pos), r.y_range(), Stroke::new(2.0_f32, Color32::YELLOW)); }
+                    p.vline(to_x(self.sel.0), r.y_range(), Stroke::new(1.0_f32, ui.visuals().strong_text_color()));
+                    if let Some(pos) = playing { p.vline(to_x(pos), r.y_range(), Stroke::new(2.0_f32, ui.visuals().warn_fg_color)); }
                 });
                 ui.add_space(6.0);
             }

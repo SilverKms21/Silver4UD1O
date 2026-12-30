@@ -17,6 +17,7 @@ struct Master { peaks: Vec<f32>, lufs: f32, peak: f32, key: Vec<(f32, f32, bool,
 
 #[derive(Default)]
 struct App {
+    light: bool,
     drag: Option<(usize, usize, usize)>, // faixa, clipe, ponto agarrado
     master: Master,
     master_db: f32,
@@ -273,7 +274,7 @@ fn main() -> eframe::Result<()> {
         .map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
     let app = App { zoom: 1.0, out_vol: 1.0, mic_gain: 1.0, mics, ..Default::default() };
     eframe::run_native("Silver4UD1O", Default::default(), Box::new(|cc| {
-        ui::theme(&cc.egui_ctx);
+        ui::theme(&cc.egui_ctx, false);
         Box::new(app)
     }))
 }
