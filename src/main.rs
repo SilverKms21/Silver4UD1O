@@ -293,6 +293,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native("Silver4UD1O", options, Box::new(|cc| {
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         ui::theme(&cc.egui_ctx, app.light);
         Box::new(app)
     }))

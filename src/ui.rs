@@ -36,6 +36,15 @@ pub fn theme(ctx: &egui::Context, light: bool) {
     ctx.style_mut(|s| s.spacing.button_padding = vec2(10.0, 6.0));
 }
 
+/// Botão com ícone Papirus, colorido conforme o tema
+fn tool(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, text: &str) -> bool {
+    let color = ui.visuals().strong_text_color();
+    let img = egui::Image::new(icon).fit_to_exact_size(vec2(18.0, 18.0)).tint(color);
+    let text = text.trim_start_matches(['✂', '↺', '+', ' ']);
+    let button = if text.is_empty() { egui::Button::image(img) } else { egui::Button::image_and_text(img, text) };
+    ui.add(button).clicked()
+}
+
 fn time(s: f32) -> String { format!("{:02}:{:06.3}", (s / 60.0) as u32, s % 60.0) }
 
 fn meter(ui: &mut egui::Ui, label: &str, peak: f32) {
@@ -143,27 +152,28 @@ impl App {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            let big = |ui: &mut egui::Ui, icon: &str, color: Color32, tip: &str| {
-                let b = egui::Button::new(RichText::new(icon).size(22.0).color(color));
+            let big = |ui: &mut egui::Ui, icon: egui::ImageSource<'static>, color: Color32, tip: &str| {
+                let img = egui::Image::new(icon).fit_to_exact_size(vec2(24.0, 24.0)).tint(color);
+                let b = egui::Button::image(img);
                 ui.add(b.min_size(vec2(46.0, 40.0))).on_hover_text(tip).clicked()
             };
             let white = ui.visuals().strong_text_color();
-            if big(ui, "⏸", white, tr("Pausar")) { self.pause(); }
-            if big(ui, "▶", Color32::from_rgb(70, 215, 140), tr("Tocar (Espaço)")) { self.stop(); self.start(); }
-            if big(ui, "⏹", white, tr("Parar")) { self.stop(); }
-            if big(ui, "⏮", white, tr("Início")) { self.stop(); self.sel = (0, 0); self.view = 0; }
-            if big(ui, "⏭", white, tr("Fim")) { self.stop(); let n = self.longest(); self.sel = (n, n); self.view = n; }
-            if big(ui, "⏺", Color32::from_rgb(255, 85, 95), tr("Gravar")) { self.record(); }
+            if big(ui, egui::include_image!("../icons/media-playback-pause.svg"), white, tr("Pausar")) { self.pause(); }
+            if big(ui, egui::include_image!("../icons/media-playback-start.svg"), Color32::from_rgb(70, 215, 140), tr("Tocar (Espaço)")) { self.stop(); self.start(); }
+            if big(ui, egui::include_image!("../icons/media-playback-stop.svg"), white, tr("Parar")) { self.stop(); }
+            if big(ui, egui::include_image!("../icons/media-skip-backward.svg"), white, tr("Início")) { self.stop(); self.sel = (0, 0); self.view = 0; }
+            if big(ui, egui::include_image!("../icons/media-skip-forward.svg"), white, tr("Fim")) { self.stop(); let n = self.longest(); self.sel = (n, n); self.view = n; }
+            if big(ui, egui::include_image!("../icons/media-record.svg"), Color32::from_rgb(255, 85, 95), tr("Gravar")) { self.record(); }
             ui.separator();
-            if ui.button(tr("+ Faixa")).clicked() { self.new_track(); }
-            if ui.button(tr("✂ Dividir (S)")).clicked() { self.split(); }
-            if ui.button(tr("Recortar")).clicked() { self.copy(true); }
-            if ui.button(tr("Copiar")).clicked() { self.copy(false); }
-            if ui.button(tr("Colar")).clicked() { self.paste(); }
-            if ui.button(tr("↺ Desfazer")).clicked() { self.undo_last(); }
+            if tool(ui, egui::include_image!("../icons/list-add.svg"), tr("+ Faixa")) { self.new_track(); }
+            if tool(ui, egui::include_image!("../icons/edit-cut.svg"), tr("✂ Dividir (S)")) { self.split(); }
+            if tool(ui, egui::include_image!("../icons/edit-cut.svg"), tr("Recortar")) { self.copy(true); }
+            if tool(ui, egui::include_image!("../icons/edit-copy.svg"), tr("Copiar")) { self.copy(false); }
+            if tool(ui, egui::include_image!("../icons/edit-paste.svg"), tr("Colar")) { self.paste(); }
+            if tool(ui, egui::include_image!("../icons/edit-undo.svg"), tr("↺ Desfazer")) { self.undo_last(); }
             ui.separator();
-            if ui.button("🔍+").clicked() { self.zoom = (self.zoom * 2.0).min(512.0); self.view = self.sel.0; }
-            if ui.button("🔍−").clicked() { self.zoom = (self.zoom / 2.0).max(1.0); }
+            if tool(ui, egui::include_image!("../icons/zoom-in.svg"), "") { self.zoom = (self.zoom * 2.0).min(512.0); self.view = self.sel.0; }
+            if tool(ui, egui::include_image!("../icons/zoom-out.svg"), "") { self.zoom = (self.zoom / 2.0).max(1.0); }
             ui.menu_button(RichText::new(format!("🎛 {}", tr("Efeitos"))), |ui| self.fx_menu(ui));
             ui.separator();
             ui.vertical(|ui| {

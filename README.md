@@ -68,3 +68,6 @@ Settings are stored in `~/.silver4ud1o.conf`.
 | `dsp.rs` | Audio processing |
 | `fx.rs` | Effect and preset windows |
 | `welcome.rs` | Languages, settings, welcome window |
+
+## Icons
+[Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme) icons, GPL-3.0 (see `icons/LICENSE-Papirus`), recolored to follow the theme.

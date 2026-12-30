@@ -68,3 +68,6 @@ As preferências ficam em `~/.silver4ud1o.conf`.
 | `dsp.rs` | Processamento de áudio |
 | `fx.rs` | Janelas de efeitos e presets |
 | `welcome.rs` | Idiomas, preferências e boas-vindas |
+
+## Ícones
+Ícones [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme), GPL-3.0 (veja `icons/LICENSE-Papirus`), recoloridos para acompanhar o tema.
