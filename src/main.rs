@@ -1,5 +1,7 @@
 mod dsp;
 mod ui;
+mod welcome;
+use welcome::tr;
 mod clips;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use dsp::{db, lin, Audio};
@@ -17,6 +19,11 @@ struct Master { peaks: Vec<f32>, lufs: f32, peak: f32, key: Vec<(f32, f32, bool,
 
 #[derive(Default)]
 struct App {
+    welcome: bool,
+    recent: Vec<std::path::PathBuf>,
+    outs: Vec<String>,
+    output: Option<String>, // None = saída padrão
+    menu_at: (usize, usize), // faixa e quadro do clique direito
     light: bool,
     drag: Option<(usize, usize, usize)>, // faixa, clipe, ponto agarrado
     master: Master,
@@ -117,7 +124,7 @@ impl App {
         let au = &mut self.tracks[self.active].audio;
         let mut part = Audio { data: au.data[a * au.ch..b * au.ch].to_vec(), ..*au };
         f(&mut part);
-        self.status = format!("Trecho: {:.1} LUFS, pico {:.1} dBFS", part.lufs(), db(part.peak()));
+        self.status = format!("{}: {:.1} LUFS, {} {:.1} dBFS", tr("Trecho"), part.lufs(), tr("pico"), db(part.peak()));
         au.data.splice(a * au.ch..b * au.ch, part.data);
     }
 
@@ -174,7 +181,7 @@ impl App {
 
     fn start(&mut self) {
         self.stop_play();
-        if self.out.is_none() { self.out = OutputStream::try_default().ok(); }
+        self.open_output();
         let Some((_, h)) = &self.out else { return };
         let m = self.mix();
         let from = self.sel.0.min(m.frames());
@@ -211,7 +218,7 @@ impl App {
         let pos = clips::free_pos(&t.clips, a.frames(), at, None);
         t.put(pos, &a.data);
         self.sel = (pos + a.frames(), pos + a.frames());
-        if pos != at { self.status = "Não coube no cursor: o clipe foi para o espaço livre mais próximo".into(); }
+        if pos != at { self.status = tr("Não coube no cursor: o clipe foi para o espaço livre mais próximo").into(); }
     }
 
     fn record(&mut self) {
@@ -227,22 +234,27 @@ impl App {
                 if self.tracks.is_empty() { self.rate = r.rate; }
                 self.rec = Some(r);
                 self.start(); // toca as outras faixas como guia
-                self.status = "Gravando... use fones para evitar retorno".into();
+                self.status = tr("Gravando... use fones para evitar retorno").into();
             }
-            Err(e) => self.status = format!("Erro na gravação: {e}"),
+            Err(e) => self.status = format!("{}: {e}", tr("Erro na gravação")),
         }
     }
 
     fn import(&mut self) {
         let Some(p) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).pick_file() else { return };
+        self.import_path(p);
+    }
+
+    fn import_path(&mut self, p: std::path::PathBuf) {
         self.stop();
         match Audio::load(&p) {
             Ok(a) if (1..=2).contains(&a.ch) && a.frames() > 0 => {
                 self.snapshot();
                 self.add(p.file_stem().unwrap_or_default().to_string_lossy().into(), a);
+                self.remember(&p);
             }
-            Ok(_) => self.status = "Use um WAV mono ou estéreo com áudio".into(),
-            Err(e) => self.status = format!("Erro ao abrir: {e}"),
+            Ok(_) => self.status = tr("Use um WAV mono ou estéreo com áudio").into(),
+            Err(e) => self.status = format!("{}: {e}", tr("Erro ao abrir")),
         }
     }
 
@@ -254,27 +266,21 @@ impl App {
         let d = rfd::FileDialog::new().add_filter("WAV", &["wav"]).set_file_name("mixagem.wav");
         let Some(p) = d.save_file() else { return };
         self.status = match m.save(&p) {
-            Ok(()) => format!("Exportado: {:.1} LUFS, pico {:.1} dBFS", m.lufs(), db(m.peak())),
-            Err(e) => format!("Erro ao exportar: {e}"),
+            Ok(()) => format!("{}: {:.1} LUFS, {} {:.1} dBFS", tr("Exportado"), m.lufs(), tr("pico"), db(m.peak())),
+            Err(e) => format!("{}: {e}", tr("Erro ao exportar")),
         };
+        if p.exists() { self.remember(&p); }
     }
 
-}
-
-fn preset(a: &mut Audio, alvo: f32, gate: bool) {
-    a.highpass(80.0);
-    if gate { a.gate(-45.0, 12.0); }
-    a.deess(-28.0);
-    a.compress(-20.0, 3.0);
-    a.normalize(alvo, -1.0);
 }
 
 fn main() -> eframe::Result<()> {
     let mics = cpal::default_host().input_devices()
         .map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
-    let app = App { zoom: 1.0, out_vol: 1.0, mic_gain: 1.0, mics, ..Default::default() };
+    let mut app = App { zoom: 1.0, out_vol: 1.0, mic_gain: 1.0, mics, ..Default::default() };
+    app.load_config();
     eframe::run_native("Silver4UD1O", Default::default(), Box::new(|cc| {
-        ui::theme(&cc.egui_ctx, false);
+        ui::theme(&cc.egui_ctx, app.light);
         Box::new(app)
     }))
 }

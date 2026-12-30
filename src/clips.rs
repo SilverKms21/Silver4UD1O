@@ -53,7 +53,7 @@ impl App {
         self.snapshot();
         if self.rate == 0 { self.rate = 48000; }
         let audio = Audio { data: Vec::new(), ch: 1, rate: self.rate };
-        let name = format!("Faixa {}", self.tracks.len() + 1);
+        let name = format!("{} {}", tr("Faixa"), self.tracks.len() + 1);
         self.tracks.push(Track { name, audio, vol: 0.0, mute: false, solo: false, pan: 0.0, clips: Vec::new() });
         self.active = self.tracks.len() - 1;
         self.sel = (self.sel.0, self.sel.0);
@@ -71,6 +71,39 @@ impl App {
         clips[k] = (s, at);
         clips.insert(k + 1, (at, e));
         self.sel = (at, at);
+    }
+
+    /// Remove o clipe e deixa o espaço vazio (os outros não saem do lugar)
+    pub fn remove_clip(&mut self, i: usize, k: usize) {
+        if self.rec.is_some() { return; }
+        self.stop();
+        self.snapshot();
+        let t = &mut self.tracks[i];
+        let ch = t.audio.ch;
+        let (s, e) = t.clips.remove(k);
+        t.audio.data[s * ch..e * ch].fill(0.0);
+        let end = t.clips.iter().map(|c| c.1).max().unwrap_or(0);
+        t.audio.data.truncate(end * ch);
+        self.sel = (s, s);
+    }
+
+    /// Junta o clipe `k` com o seguinte, encostando o segundo no primeiro
+    pub fn join(&mut self, i: usize, k: usize) {
+        if self.rec.is_some() || k + 1 >= self.tracks[i].clips.len() { return; }
+        self.stop();
+        self.snapshot();
+        let t = &mut self.tracks[i];
+        let ch = t.audio.ch;
+        let (s, e) = t.clips[k];
+        let (s2, e2) = t.clips.remove(k + 1);
+        let part = t.audio.data[s2 * ch..e2 * ch].to_vec();
+        t.audio.data[s2 * ch..e2 * ch].fill(0.0);
+        let end = e + e2 - s2;
+        t.audio.data[e * ch..end * ch].copy_from_slice(&part);
+        t.clips[k] = (s, end);
+        let last = t.clips.iter().map(|c| c.1).max().unwrap_or(0);
+        t.audio.data.truncate(last * ch);
+        self.sel = (s, end);
     }
 
     /// Move o clipe `k` da faixa `i` para a posição `to` da faixa `j`

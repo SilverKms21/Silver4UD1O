@@ -1,7 +1,7 @@
 use super::*;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Stroke};
 
-const SIDE: f32 = 180.0;
+const SIDE: f32 = 200.0;
 const CLIP_COLORS: [Color32; 3] = [
     Color32::from_rgb(60, 105, 225),
     Color32::from_rgb(20, 145, 120),
@@ -84,23 +84,27 @@ impl App {
 
     fn menus(&mut self, ui: &mut egui::Ui) {
         egui::menu::bar(ui, |ui| {
-            if ui.button(if self.light { "🌙 Escuro" } else { "☀ Claro" }).clicked() {
+            if ui.button(if self.light { tr("🌙 Escuro") } else { tr("☀ Claro") }).clicked() {
                 self.light = !self.light;
                 theme(ui.ctx(), self.light);
+                self.save_config();
             }
-            ui.menu_button("Arquivo", |ui| {
-                if ui.button("Importar WAV…").clicked() { ui.close_menu(); self.import(); }
-                if ui.button("Exportar mixagem…").clicked() { ui.close_menu(); self.export(); }
+            if ui.button(tr("Boas-vindas")).clicked() {
+                self.welcome = true;
+            }
+            ui.menu_button(tr("Arquivo"), |ui| {
+                if ui.button(tr("Importar WAV…")).clicked() { ui.close_menu(); self.import(); }
+                if ui.button(tr("Exportar mixagem…")).clicked() { ui.close_menu(); self.export(); }
             });
-            ui.menu_button("Editar", |ui| {
-                if ui.button("Desfazer  (Ctrl+Z)").clicked() { ui.close_menu(); self.undo_last(); }
-                if ui.button("Recortar").clicked() { ui.close_menu(); self.copy(true); }
-                if ui.button("Copiar").clicked() { ui.close_menu(); self.copy(false); }
-                if ui.button("Colar").clicked() { ui.close_menu(); self.paste(); }
-                if ui.button("Apagar  (Delete)").clicked() { ui.close_menu(); self.delete(); }
+            ui.menu_button(tr("Editar"), |ui| {
+                if ui.button(tr("Desfazer  (Ctrl+Z)")).clicked() { ui.close_menu(); self.undo_last(); }
+                if ui.button(tr("Recortar")).clicked() { ui.close_menu(); self.copy(true); }
+                if ui.button(tr("Copiar")).clicked() { ui.close_menu(); self.copy(false); }
+                if ui.button(tr("Colar")).clicked() { ui.close_menu(); self.paste(); }
+                if ui.button(tr("Apagar  (Delete)")).clicked() { ui.close_menu(); self.delete(); }
             });
-            ui.menu_button("Faixas", |ui| {
-                if ui.button("Remover faixa ativa").clicked() && self.active < self.tracks.len() {
+            ui.menu_button(tr("Faixas"), |ui| {
+                if ui.button(tr("Remover faixa ativa")).clicked() && self.active < self.tracks.len() {
                     ui.close_menu();
                     self.stop();
                     self.snapshot();
@@ -108,19 +112,27 @@ impl App {
                     self.active = 0;
                 }
             });
-            ui.menu_button("Efeitos", |ui| {
-                let list: [(&str, fn(&mut Audio)); 9] = [
-                    ("Silenciar", |a| a.data.fill(0.0)),
+            ui.menu_button(tr("Efeitos"), |ui| {
+                let list: &[(&str, fn(&mut Audio))] = &[
+                    ("★ YouTube (-14 LUFS)", |a| a.preset(-14.0, 1.0, 3.0, Audio::clear_voice)),
+                    ("★ Podcast (-16 LUFS)", |a| a.preset(-16.0, 1.0, 3.0, Audio::warm_voice)),
+                    (tr("★ Dublagem (-23 LUFS)"), |a| a.preset(-23.0, 0.7, 2.0, |a| a.eq(dsp::Band::Peak, 300.0, -1.5, 1.0))),
+                    (tr("★ Voz de rádio"), |a| a.preset(-16.0, 1.0, 4.5, |a| { a.warm_voice(); a.clear_voice(); })),
+                    (tr("Redução de ruído (leve)"), |a| a.denoise(0.7, -12.0)),
+                    (tr("Redução de ruído (forte)"), |a| a.denoise(1.5, -24.0)),
+                    (tr("Remover ronco"), |a| a.highpass(80.0)),
+                    (tr("EQ: voz clara"), |a| { a.clear_voice(); a.limit(-1.0); }),
+                    (tr("EQ: voz quente"), |a| { a.warm_voice(); a.limit(-1.0); }),
+                    ("De-esser", |a| a.leveled(|a| a.deess(-28.0))),
+                    (tr("Compressor"), |a| a.leveled(|a| a.compress(-24.0, 3.0))),
+                    (tr("Normalizar (-16 LUFS)"), |a| a.normalize(-16.0, -1.0)),
+                    (tr("Efeito telefone"), |a| a.telephone()),
+                    (tr("Efeito sala (reverb)"), |a| { a.room(0.25); a.limit(-1.0); }),
                     ("Fade in", |a| a.fade(0, a.frames(), true)),
                     ("Fade out", |a| a.fade(0, a.frames(), false)),
-                    ("Remover ronco", |a| a.highpass(80.0)),
-                    ("Redutor de ruído", |a| a.gate(-45.0, 12.0)),
-                    ("De-esser", |a| a.deess(-28.0)),
-                    ("Compressor", |a| a.compress(-20.0, 3.0)),
-                    ("★ Preset YouTube", |a| preset(a, -14.0, true)),
-                    ("★ Preset Dublagem", |a| preset(a, -23.0, false)),
+                    (tr("Silenciar"), |a| a.data.fill(0.0)),
                 ];
-                for (name, f) in list {
+                for &(name, f) in list {
                     if ui.button(name).clicked() { ui.close_menu(); self.effect(f); }
                 }
             });
@@ -134,19 +146,19 @@ impl App {
                 ui.add(b.min_size(vec2(46.0, 40.0))).on_hover_text(tip).clicked()
             };
             let white = ui.visuals().strong_text_color();
-            if big(ui, "⏸", white, "Pausar") { self.pause(); }
-            if big(ui, "▶", Color32::from_rgb(70, 215, 140), "Tocar (Espaço)") { self.stop(); self.start(); }
-            if big(ui, "⏹", white, "Parar") { self.stop(); }
-            if big(ui, "⏮", white, "Início") { self.stop(); self.sel = (0, 0); self.view = 0; }
-            if big(ui, "⏭", white, "Fim") { self.stop(); let n = self.longest(); self.sel = (n, n); self.view = n; }
-            if big(ui, "⏺", Color32::from_rgb(255, 85, 95), "Gravar") { self.record(); }
+            if big(ui, "⏸", white, tr("Pausar")) { self.pause(); }
+            if big(ui, "▶", Color32::from_rgb(70, 215, 140), tr("Tocar (Espaço)")) { self.stop(); self.start(); }
+            if big(ui, "⏹", white, tr("Parar")) { self.stop(); }
+            if big(ui, "⏮", white, tr("Início")) { self.stop(); self.sel = (0, 0); self.view = 0; }
+            if big(ui, "⏭", white, tr("Fim")) { self.stop(); let n = self.longest(); self.sel = (n, n); self.view = n; }
+            if big(ui, "⏺", Color32::from_rgb(255, 85, 95), tr("Gravar")) { self.record(); }
             ui.separator();
-            if ui.button("+ Faixa").clicked() { self.new_track(); }
-            if ui.button("✂ Dividir (S)").clicked() { self.split(); }
-            if ui.button("Recortar").clicked() { self.copy(true); }
-            if ui.button("Copiar").clicked() { self.copy(false); }
-            if ui.button("Colar").clicked() { self.paste(); }
-            if ui.button("↺ Desfazer").clicked() { self.undo_last(); }
+            if ui.button(tr("+ Faixa")).clicked() { self.new_track(); }
+            if ui.button(tr("✂ Dividir (S)")).clicked() { self.split(); }
+            if ui.button(tr("Recortar")).clicked() { self.copy(true); }
+            if ui.button(tr("Copiar")).clicked() { self.copy(false); }
+            if ui.button(tr("Colar")).clicked() { self.paste(); }
+            if ui.button(tr("↺ Desfazer")).clicked() { self.undo_last(); }
             ui.separator();
             if ui.button("🔍+").clicked() { self.zoom = (self.zoom * 2.0).min(512.0); self.view = self.sel.0; }
             if ui.button("🔍−").clicked() { self.zoom = (self.zoom / 2.0).max(1.0); }
@@ -157,17 +169,17 @@ impl App {
             });
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label("Microfone");
+            ui.label(tr("Microfone"));
             egui::ComboBox::from_id_source("mic")
-                .selected_text(self.mic.as_deref().unwrap_or("Padrão do sistema"))
+                .selected_text(self.mic.as_deref().unwrap_or(tr("Padrão do sistema")))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.mic, None, "Padrão do sistema");
+                    ui.selectable_value(&mut self.mic, None, tr("Padrão do sistema"));
                     for n in &self.mics {
                         ui.selectable_value(&mut self.mic, Some(n.clone()), n);
                     }
                 });
-            ui.add(egui::Slider::new(&mut self.mic_gain, 0.0..=2.0).text("ganho"));
-            ui.add(egui::Slider::new(&mut self.out_vol, 0.0..=1.0).text("volume de saída"));
+            ui.add(egui::Slider::new(&mut self.mic_gain, 0.0..=2.0).text(tr("ganho")));
+            ui.add(egui::Slider::new(&mut self.out_vol, 0.0..=1.0).text(tr("volume de saída")));
         });
     }
 
@@ -186,13 +198,14 @@ impl App {
         if playing { self.start(); }
     }
 
-    fn ruler(&mut self, ui: &mut egui::Ui, view: usize, span: usize, playing: Option<usize>) {
+    fn ruler(&mut self, ui: &mut egui::Ui, width: f32, view: usize, span: usize, playing: Option<usize>) -> (Rect, usize, f32) {
         ui.horizontal(|ui| {
-            ui.allocate_ui(vec2(SIDE, 34.0), |ui| {
-                ui.set_min_width(SIDE);
+            ui.allocate_ui(vec2(SIDE, 44.0), |ui| {
+                ui.set_width(SIDE);
                 ui.strong("Timeline");
+                ui.small(tr("Ctrl + rolagem: zoom"));
             });
-            let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 34.0), Sense::click_and_drag());
+            let (resp, p) = ui.allocate_painter(vec2(width, 44.0), Sense::click_and_drag());
             let r = resp.rect;
             let p = p.with_clip_rect(r);
             let rate = self.rate.max(1) as f32;
@@ -241,7 +254,8 @@ impl App {
             if resp.clicked() || resp.drag_stopped() {
                 if let Some(f) = mouse { self.seek(f); }
             }
-        });
+            (r, head, step * rate)
+        }).inner
     }
 
     /// Processa só as amostras novas (picos a cada 10 ms); devolve o fim da gravação
@@ -260,15 +274,15 @@ impl App {
         rec.at + rec.peaks.len() * project / 100
     }
 
-    fn live(&self, ui: &mut egui::Ui, view: usize, span: usize) {
+    fn live(&self, ui: &mut egui::Ui, width: f32, view: usize, span: usize) {
         let Some(rec) = &self.rec else { return };
         ui.horizontal(|ui| {
             ui.allocate_ui(vec2(SIDE, 110.0), |ui| {
-                ui.set_min_width(SIDE);
-                ui.colored_label(Color32::RED, "⏺ Gravando");
+                ui.set_width(SIDE);
+                ui.colored_label(Color32::RED, tr("⏺ Gravando"));
                 ui.monospace(time(rec.peaks.len() as f32 / 100.0));
             });
-            let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 110.0), Sense::hover());
+            let (resp, p) = ui.allocate_painter(vec2(width, 110.0), Sense::hover());
             let r = resp.rect;
             p.rect_filled(r, 8.0, Color32::from_rgb(255, 60, 70).gamma_multiply(0.15));
             let per = (self.rate.max(1) as f32 / 100.0).max(1.0);
@@ -282,8 +296,6 @@ impl App {
                 p.vline(r.left() + x as f32, r.center().y - h..=r.center().y + h,
                     Stroke::new(1.0_f32, Color32::from_rgb(255, 100, 110)));
             }
-            let x = r.left() + (self.head() as f32 - view as f32) / span as f32 * r.width();
-            p.with_clip_rect(r).vline(x, r.y_range(), Stroke::new(2.0_f32, ui.visuals().warn_fg_color));
         });
     }
 
@@ -308,9 +320,9 @@ impl App {
                 let peak = db(self.master.peak * gain);
                 let color = if peak > -1.0 { Color32::RED } else { ui.visuals().text_color() };
                 ui.small(format!("{:.1} LUFS", self.master.lufs + self.master_db));
-                ui.colored_label(color, format!("pico {:.1} dBFS", peak));
+                ui.colored_label(color, format!("{} {:.1} dBFS", tr("pico"), peak));
             });
-            ui.vertical(|ui| meter(ui, "Saída", self.output_peak() * gain));
+            ui.vertical(|ui| meter(ui, tr("Saída"), self.output_peak() * gain));
             let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 70.0), Sense::click());
             let r = resp.rect;
             p.rect_filled(r, 8.0, ui.visuals().extreme_bg_color);
@@ -330,6 +342,8 @@ impl App {
     }
 
     fn timeline(&mut self, ui: &mut egui::Ui) {
+        let zoom = ui.input(|i| i.zoom_delta());
+        if zoom != 1.0 { self.zoom = (self.zoom * zoom).clamp(1.0, 512.0); }
         let rec_end = self.update_live();
         let total = self.longest().max(rec_end);
         let span = ((total.max(self.rate as usize * 30) as f32 / self.zoom) as usize).max(100);
@@ -343,32 +357,35 @@ impl App {
         let view = self.view;
         let playing = if self.rec.is_some() { Some(self.head()) } else { self.position() };
 
-        self.ruler(ui, view, span, playing);
-        if self.rec.is_some() { self.live(ui, view, span); }
+        let width = (ui.available_width() - SIDE - ui.spacing().item_spacing.x - 24.0).max(100.0);
+        let (top, head, step) = self.ruler(ui, width, view, span, playing);
+        if self.rec.is_some() { self.live(ui, width, view, span); }
 
-        egui::ScrollArea::vertical().drag_to_scroll(false).max_height(ui.available_height() - 24.0).show(ui, |ui| {
-            if self.tracks.is_empty() && self.rec.is_none() { ui.label("Grave (⏺) ou importe um WAV pelo menu Arquivo."); }
+        let area = egui::ScrollArea::vertical().auto_shrink([false, false]).drag_to_scroll(false).max_height(ui.available_height() - 24.0).show(ui, |ui| {
+            if self.tracks.is_empty() && self.rec.is_none() { ui.label(tr("Grave (⏺) ou importe um WAV pelo menu Arquivo.")); }
             let mut lanes: Vec<Rect> = Vec::new();
             let mut swap = None;
+            let mut remove_track = None;
             for i in 0..self.tracks.len() {
                 let row = ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(vec2(SIDE, 150.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.set_min_width(SIDE);
+                        ui.set_width(SIDE);
+                        ui.spacing_mut().slider_width = 90.0;
                         let t = &mut self.tracks[i];
-                        if ui.selectable_label(self.active == i, RichText::new(t.name.as_str()).strong()).clicked() {
+                        if ui.selectable_label(self.active == i, RichText::new(t.name.chars().take(22).collect::<String>()).strong()).clicked() {
                             self.active = i;
                         }
                         ui.horizontal(|ui| {
-                            if ui.small_button("▲").on_hover_text("Subir faixa").clicked() && i > 0 { swap = Some((i, i - 1)); }
-                            if ui.small_button("▼").on_hover_text("Descer faixa").clicked() { swap = Some((i, i + 1)); }
-                            ui.toggle_value(&mut t.mute, "Mudo");
+                            if ui.small_button("▲").on_hover_text(tr("Subir faixa")).clicked() && i > 0 { swap = Some((i, i - 1)); }
+                            if ui.small_button("▼").on_hover_text(tr("Descer faixa")).clicked() { swap = Some((i, i + 1)); }
+                            ui.toggle_value(&mut t.mute, tr("Mudo"));
                             ui.toggle_value(&mut t.solo, "Solo");
                         });
                         ui.add(egui::Slider::new(&mut t.vol, -30.0..=12.0).text("dB"));
                         ui.add(egui::Slider::new(&mut t.pan, -1.0..=1.0).text("L/R"));
-                        ui.small(format!("{}, {} Hz", if t.audio.ch == 1 { "Mono" } else { "Estéreo" }, t.audio.rate));
+                        ui.small(format!("{}, {} Hz", if t.audio.ch == 1 { "Mono" } else { tr("Estéreo") }, t.audio.rate));
                     });
-                    let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 150.0), Sense::click_and_drag());
+                    let (resp, p) = ui.allocate_painter(vec2(width, 150.0), Sense::click_and_drag());
                     let r = resp.rect;
                     lanes.push(r);
                     let frame = |x: f32| view + (((x - r.left()) / r.width()).clamp(0.0, 1.0) * span as f32) as usize;
@@ -393,6 +410,56 @@ impl App {
                             if resp.clicked() { self.sel = (frame(m.x), frame(m.x)); }
                         }
                     }
+                    if resp.secondary_clicked() {
+                        if let Some(m) = resp.interact_pointer_pos() {
+                            self.menu_at = (i, frame(m.x));
+                            self.active = i;
+                        }
+                    }
+                    resp.context_menu(|ui| {
+                        let f = self.menu_at.1;
+                        let clips = &self.tracks[i].clips;
+                        let hit = clips.iter().position(|&(s, e)| f >= s && f < e);
+                        let count = clips.len();
+                        let range = hit.map(|k| clips[k]);
+                        let item = |ui: &mut egui::Ui, on: bool, text: &str| ui.add_enabled(on, egui::Button::new(text)).clicked();
+
+                        if item(ui, hit.is_some(), tr("Selecionar clipe")) {
+                            if let Some(c) = range { self.sel = c; }
+                            ui.close_menu();
+                        }
+                        if item(ui, count > 0, tr("Selecionar faixa inteira")) {
+                            self.sel = (0, self.tracks[i].audio.frames());
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if item(ui, range.is_some_and(|c| f > c.0), tr("Separar aqui")) {
+                            self.sel = (f, f);
+                            self.split();
+                            ui.close_menu();
+                        }
+                        if item(ui, hit.is_some_and(|k| k + 1 < count), tr("Juntar com o próximo")) {
+                            if let Some(k) = hit { self.join(i, k); }
+                            ui.close_menu();
+                        }
+                        if item(ui, hit.is_some_and(|k| k > 0), tr("Juntar com o anterior")) {
+                            if let Some(k) = hit { self.join(i, k - 1); }
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if item(ui, hit.is_some(), tr("Remover clipe")) {
+                            if let Some(k) = hit { self.remove_clip(i, k); }
+                            ui.close_menu();
+                        }
+                        if item(ui, self.sel.1 > self.sel.0, tr("Remover trecho selecionado")) {
+                            self.delete();
+                            ui.close_menu();
+                        }
+                        if item(ui, true, tr("Remover faixa")) {
+                            remove_track = Some(i);
+                            ui.close_menu();
+                        }
+                    });
                     let p = p.with_clip_rect(r);
                     p.rect_filled(r, 8.0, ui.visuals().extreme_bg_color);
                     if self.active == i {
@@ -427,7 +494,7 @@ impl App {
                         if !b.is_positive() { continue; }
                         let head = Rect::from_min_size(b.min, vec2(b.width(), 18.0));
                         p.rect_filled(head, 4.0, color);
-                        let label = format!("✋ Clipe {}  •  {:.1}s", k + 1, (e - s) as f32 / self.rate.max(1) as f32);
+                        let label = format!("✋ {} {}  •  {:.1}s", tr("Clipe"), k + 1, (e - s) as f32 / self.rate.max(1) as f32);
                         p.with_clip_rect(head.intersect(r)).text(head.left_center() + vec2(8.0, 0.0),
                             Align2::LEFT_CENTER, label, FontId::proportional(11.0), Color32::WHITE);
                         p.rect_stroke(b, 6.0, Stroke::new(2.0_f32, color));
@@ -440,8 +507,6 @@ impl App {
                             p.vline(x, b.y_range(), Stroke::new(1.5_f32, ui.visuals().strong_text_color()));
                         }
                     }
-                    p.vline(to_x(self.sel.0), r.y_range(), Stroke::new(1.0_f32, ui.visuals().strong_text_color()));
-                    if let Some(pos) = playing { p.vline(to_x(pos), r.y_range(), Stroke::new(2.0_f32, ui.visuals().warn_fg_color)); }
                 });
                 // moldura da faixa: mais forte na faixa ativa
                 let stroke = if self.active == i { Stroke::new(3.0_f32, ACCENT) }
@@ -471,6 +536,12 @@ impl App {
                 }
                 if !ui.input(|i| i.pointer.any_down()) { self.drag = None; }
             }
+            if let Some(i) = remove_track {
+                self.stop();
+                self.snapshot();
+                self.tracks.remove(i);
+                self.active = 0;
+            }
             if let Some((a, b)) = swap {
                 if b < self.tracks.len() {
                     self.stop();
@@ -480,7 +551,22 @@ impl App {
                 }
             }
         });
-        ui.add(egui::Slider::new(&mut self.view, 0..=max_view).show_value(false).text("rolar"));
+        // grade e cursor contínuos, da régua até a última faixa
+        let x = |f: f32| top.left() + (f - view as f32) / span as f32 * top.width();
+        let y = top.top()..=area.inner_rect.bottom();
+        let p = ui.painter().with_clip_rect(Rect::from_x_y_ranges(top.x_range(), y.clone()));
+        let mut t = (view as f32 / step).ceil() * step;
+        while t <= (view + span) as f32 {
+            p.vline(x(t), top.bottom()..=area.inner_rect.bottom(), Stroke::new(1.0_f32, ui.visuals().text_color().gamma_multiply(0.15)));
+            t += step;
+        }
+        let color = if self.rec.is_some() { Color32::from_rgb(255, 85, 95) } else { ui.visuals().warn_fg_color };
+        p.vline(x(head as f32), y, Stroke::new(2.0_f32, color));
+        ui.horizontal(|ui| {
+            ui.add_space(SIDE + ui.spacing().item_spacing.x);
+            ui.spacing_mut().slider_width = width;
+            ui.add(egui::Slider::new(&mut self.view, 0..=max_view).show_value(false));
+        });
     }
 }
 
@@ -502,17 +588,18 @@ impl eframe::App for App {
         egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
             let r = self.rate.max(1) as f32;
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Taxa: {} Hz", self.rate));
+                ui.label(format!("{}: {} Hz", tr("Taxa"), self.rate));
                 ui.separator();
-                ui.label("Posição");
+                ui.label(tr("Posição"));
                 ui.monospace(time(self.position().unwrap_or(self.sel.0) as f32 / r));
                 ui.separator();
-                ui.label("Seleção");
+                ui.label(tr("Seleção"));
                 ui.monospace(format!("{} – {}", time(self.sel.0 as f32 / r), time(self.sel.1 as f32 / r)));
             });
             ui.small(&self.status);
         });
         egui::TopBottomPanel::bottom("master").show(ctx, |ui| self.master_view(ui));
         egui::CentralPanel::default().show(ctx, |ui| self.timeline(ui));
+        self.welcome_window(ctx);
     }
 }

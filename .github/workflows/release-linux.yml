@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 env:
-  BIN_NAME: Silver4UD1O
+  BIN_NAME: silver4ud1o
 
 jobs:
   build-linux:
@@ -46,8 +46,8 @@ jobs:
           fi
           echo "Empacotando binário: $BIN_PATH"
 
-          curl -fsSL -o linuxdeploy-x86_64.AppImage \
-            https://github.com
+          curl -fL -o linuxdeploy-x86_64.AppImage \
+            "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
           chmod +x linuxdeploy-x86_64.AppImage
 
           cat > icon.svg << 'EOF'
