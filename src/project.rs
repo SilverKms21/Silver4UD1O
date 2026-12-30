@@ -5,7 +5,7 @@ use fx::txt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-fn autosave_path() -> PathBuf {
+pub(super) fn autosave_path() -> PathBuf {
     let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
     Path::new(&home).join(".silver4ud1o_autosave.s4ud")
 }
@@ -118,6 +118,15 @@ impl App {
         }
     }
 
+    /// Encaixa na borda de um clipe próxima; senão, na grade da timeline
+    pub fn snap(&self, f: usize) -> usize {
+        if !self.snap_on || self.grid < 1.0 { return f; }
+        self.tracks.iter().flat_map(|t| &t.clips).flat_map(|&(s, e)| [s, e])
+            .filter(|&p| (p.abs_diff(f) as f32) <= self.tolerance)
+            .min_by_key(|&p| p.abs_diff(f))
+            .unwrap_or_else(|| ((f as f32 / self.grid).round() * self.grid) as usize)
+    }
+
     pub fn project_menu(&mut self, ui: &mut egui::Ui) {
         let item = |ui: &mut egui::Ui, pt, en| {
             let hit = ui.button(txt(pt, en)).clicked();
@@ -143,8 +152,10 @@ impl App {
 
     /// Linhas de configuração com o que foi ajustado na interface
     pub fn ui_state(&self) -> String {
-        let mut s = format!("layout={}\nzoom={}\nmaster={}\nvol={}\ngain={}\nwindow={},{}\n",
-            ui::layout(), self.zoom, self.master_db, self.out_vol, self.mic_gain, self.window.0, self.window.1);
+        let bits = self.panel_bits().map(|b| (b as u8).to_string()).join(",");
+        let mine: Vec<String> = self.my_layout.iter().map(f32::to_string).collect();
+        let mut s = format!("view={bits}\nmine={}\nsnap={}\nlayout={}\nzoom={}\nmaster={}\nvol={}\ngain={}\nwindow={},{}\n",
+            mine.join(","), self.snap_on as u8, ui::layout(), self.zoom, self.master_db, self.out_vol, self.mic_gain, self.window.0, self.window.1);
         for (i, v) in self.fx_values.iter().enumerate() {
             let list: Vec<String> = v.iter().map(f32::to_string).collect();
             s += &format!("fx{i}={}\n", list.join(","));
@@ -157,6 +168,9 @@ impl App {
         let list: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).filter(|x: &f32| x.is_finite()).collect();
         let Some(&first) = list.first() else { return };
         match key {
+            "snap" => self.snap_on = first > 0.0,
+            "view" => self.set_panel_bits(&list),
+            "mine" => self.my_layout = list,
             "layout" => ui::set_layout(first as usize),
             "zoom" => self.zoom = first.clamp(1.0, 512.0),
             "master" => self.master_db = first.clamp(-30.0, 12.0),
@@ -172,9 +186,18 @@ impl App {
     }
 
     pub fn side_panel(&mut self, ctx: &egui::Context) {
-        if ui::layout() == 0 { return; }
-        egui::SidePanel::left("rack").resizable(false).exact_width(190.0).show(ctx, |ui| {
+        if (ui::layout() != 0) == self.rack_flip { return; }
+        egui::SidePanel::left("rack").default_width(190.0).width_range(160.0..=340.0).show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
+                // painel de arquivos, como no Audition e no navegador do FL Studio
+                ui.strong(txt("Arquivos", "Files"));
+                let mut chosen = None;
+                for p in &self.recent {
+                    let name = p.file_name().unwrap_or_default().to_string_lossy();
+                    if ui.link(name.as_ref()).clicked() { chosen = Some(p.clone()); }
+                }
+                if let Some(p) = chosen { self.import_path(p); }
+                ui.separator();
                 ui.strong(txt("Efeitos", "Effects"));
                 self.fx_menu(ui);
             });
@@ -183,8 +206,15 @@ impl App {
 
     /// Mixer com faders verticais (layout estilo FL Studio)
     pub fn mixer(&mut self, ctx: &egui::Context) {
-        if ui::layout() != 2 { return; }
-        egui::TopBottomPanel::bottom("mixer").show(ctx, |ui| {
+        if (ui::layout() == 2) == self.mixer_flip { return; }
+        if self.mixer_float {
+            egui::Window::new("Mixer").resizable(false).show(ctx, |ui| self.mixer_body(ui));
+        } else {
+            egui::TopBottomPanel::bottom("mixer").show(ctx, |ui| self.mixer_body(ui));
+        }
+    }
+
+    fn mixer_body(&mut self, ui: &mut egui::Ui) {
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
@@ -201,6 +231,5 @@ impl App {
                     }
                 });
             });
-        });
     }
 }

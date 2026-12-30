@@ -150,15 +150,41 @@ impl App {
             .or_else(|| OutputStream::try_default().ok());
     }
 
+    /// Tela inicial em três colunas: começar, recentes e configurações
     pub fn welcome_window(&mut self, ctx: &egui::Context) {
-        if !self.welcome { return; }
-        let (mut open, mut start, mut chosen, mut changed) = (true, false, None, false);
-        egui::Window::new(tr("Boas-vindas")).open(&mut open).collapsible(false).resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.set_width(380.0);
+        use super::fx::txt;
+        let (mut start, mut chosen, mut changed) = (false, None, false);
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.add_space(30.0);
+            ui.vertical_centered(|ui| ui.heading(tr("Boas-vindas")));
+            ui.add_space(30.0);
+            ui.columns(3, |c| {
+                c[0].heading(tr("Começar"));
+                if c[0].button(txt("Projeto vazio / continuar", "Empty project / continue")).clicked() { start = true; }
+                if c[0].button(tr("Importar WAV…")).clicked() { self.import(); start = true; }
+                if c[0].button(txt("Abrir projeto…", "Open project…")).clicked() {
+                    if let Some(p) = rfd::FileDialog::new().add_filter("Silver4UD1O", &["s4ud"]).pick_file() {
+                        chosen = Some(p);
+                    }
+                }
+                let auto = project::autosave_path();
+                if auto.exists() && c[0].button(txt("Recuperar salvamento automático", "Recover autosave")).clicked() {
+                    chosen = Some(auto);
+                }
+
+                c[1].heading(tr("Arquivos recentes"));
+                if self.recent.is_empty() { c[1].label(tr("Nenhum ainda")); }
+                for p in &self.recent {
+                    let name = p.file_name().unwrap_or_default().to_string_lossy();
+                    if c[1].link(name.as_ref()).on_hover_text(p.display().to_string()).clicked() {
+                        chosen = Some(p.clone());
+                    }
+                }
+
+                let ui = &mut c[2];
+                ui.heading(txt("Configurações", "Settings"));
+                ui.label(tr("Idioma"));
                 ui.horizontal(|ui| {
-                    ui.label(tr("Idioma"));
                     for (name, en) in [("Português", false), ("English", true)] {
                         if ui.radio(EN.load(Relaxed) == en, name).clicked() {
                             EN.store(en, Relaxed);
@@ -170,6 +196,16 @@ impl App {
                     ui::theme(ctx, self.light);
                     changed = true;
                 }
+                ui.label("Layout");
+                ui.horizontal(|ui| {
+                    for (n, name) in ["Audacity", "Audition", "FL Studio"].into_iter().enumerate() {
+                        if ui.radio(ui::layout() == n, name).clicked() {
+                            ui::set_layout(n);
+                            ui::theme(ctx, self.light);
+                            changed = true;
+                        }
+                    }
+                });
                 ui.label(tr("Microfone"));
                 changed |= combo(ui, "w_mic", &self.mics, &mut self.mic);
                 ui.label(tr("Saída de som"));
@@ -178,23 +214,10 @@ impl App {
                     self.out = None;
                     changed = true;
                 }
-                ui.separator();
-                ui.strong(tr("Arquivos recentes"));
-                if self.recent.is_empty() { ui.label(tr("Nenhum ainda")); }
-                for p in &self.recent {
-                    let name = p.file_name().unwrap_or_default().to_string_lossy();
-                    if ui.link(name.as_ref()).on_hover_text(p.display().to_string()).clicked() {
-                        chosen = Some(p.clone());
-                    }
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button(tr("Importar WAV…")).clicked() { self.import(); start = true; }
-                    if ui.button(tr("Começar")).clicked() { start = true; }
-                });
             });
+        });
         if changed { self.save_config(); }
         if let Some(p) = chosen { self.import_path(p); start = true; }
-        self.welcome = open && !start;
+        if start { self.welcome = false; }
     }
 }

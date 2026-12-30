@@ -71,3 +71,9 @@ Settings are stored in `~/.silver4ud1o.conf`.
 
 ## Icons
 [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme) icons, GPL-3.0 (see `icons/LICENSE-Papirus`), recolored to follow the theme.
+
+## More shortcuts
+Press **F1** inside the program for the full list.
+
+## Panels
+Use **View** to show or hide panels, float the mixer and save your own layout.

@@ -45,6 +45,12 @@ fn tool(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, text: &str) -> bool
     ui.add(button).clicked()
 }
 
+fn toggle(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, on: &mut bool, tip: &str) {
+    let color = if *on { accent() } else { ui.visuals().strong_text_color() };
+    let img = egui::Image::new(icon).fit_to_exact_size(vec2(18.0, 18.0)).tint(color);
+    if ui.add(egui::Button::image(img).selected(*on)).on_hover_text(tip).clicked() { *on = !*on; }
+}
+
 fn time(s: f32) -> String { format!("{:02}:{:06.3}", (s / 60.0) as u32, s % 60.0) }
 
 fn meter(ui: &mut egui::Ui, label: &str, peak: f32) {
@@ -58,7 +64,7 @@ fn meter(ui: &mut egui::Ui, label: &str, peak: f32) {
 }
 
 impl App {
-    fn position(&self) -> Option<usize> {
+    pub(super) fn position(&self) -> Option<usize> {
         let (sink, t, from) = self.play.as_ref()?;
         if sink.empty() { return None; }
         let now = self.paused.unwrap_or_else(Instant::now);
@@ -74,7 +80,7 @@ impl App {
         }
     }
 
-    fn longest(&self) -> usize {
+    pub(super) fn longest(&self) -> usize {
         self.tracks.iter().map(|t| t.audio.frames()).max().unwrap_or(0)
     }
 
@@ -113,10 +119,13 @@ impl App {
             if ui.button(tr("Boas-vindas")).clicked() {
                 self.welcome = true;
             }
+            if ui.button("⌨ F1").clicked() { self.help = !self.help; }
+            ui.menu_button(super::fx::txt("Exibir", "View"), |ui| self.view_menu(ui));
             ui.menu_button("Layout", |ui| {
                 for (n, name) in ["Audacity", "Audition", "FL Studio"].into_iter().enumerate() {
                     if ui.radio(layout() == n, name).clicked() {
                         set_layout(n);
+                        self.reset_panels();
                         theme(ui.ctx(), self.light);
                         self.save_config();
                         ui.close_menu();
@@ -196,14 +205,14 @@ impl App {
         });
     }
 
-    fn head(&self) -> usize {
+    pub(super) fn head(&self) -> usize {
         match &self.rec {
             Some(rec) => rec.at + rec.peaks.len() * self.rate.max(1) as usize / 100,
             None => self.position().unwrap_or(self.sel.0),
         }
     }
 
-    fn seek(&mut self, f: usize) {
+    pub(super) fn seek(&mut self, f: usize) {
         if self.rec.is_some() { return; }
         let playing = self.position().is_some();
         self.stop();
@@ -215,8 +224,12 @@ impl App {
         ui.horizontal(|ui| {
             ui.allocate_ui(vec2(SIDE, 44.0), |ui| {
                 ui.set_width(SIDE);
-                ui.strong("Timeline");
-                ui.small(tr("Ctrl + rolagem: zoom"));
+                ui.horizontal(|ui| {
+                    toggle(ui, egui::include_image!("../icons/snap.svg"), &mut self.snap_on, "Snap (N)");
+                    if tool(ui, egui::include_image!("../icons/zoom-in.svg"), "") { self.zoom = (self.zoom * 2.0).min(512.0); self.view = self.sel.0; }
+                    if tool(ui, egui::include_image!("../icons/zoom-out.svg"), "") { self.zoom = (self.zoom / 2.0).max(1.0); }
+                    if tool(ui, egui::include_image!("../icons/fit.svg"), "") { self.zoom = 1.0; self.view = 0; }
+                });
             });
             let (resp, p) = ui.allocate_painter(vec2(width, 44.0), Sense::click_and_drag());
             let r = resp.rect;
@@ -247,7 +260,7 @@ impl App {
             }
             let frame = |x: f32| view + (((x - r.left()) / r.width()).clamp(0.0, 1.0) * span as f32) as usize;
             let free = self.rec.is_none();
-            let mouse = resp.interact_pointer_pos().filter(|_| free).map(|m| frame(m.x));
+            let mouse = resp.interact_pointer_pos().filter(|_| free).map(|m| self.snap(frame(m.x)));
             // enquanto arrasta, o cursor segue o mouse
             let head = mouse.filter(|_| resp.dragged()).or(playing).unwrap_or(self.sel.0);
             if free && resp.hovered() {
@@ -372,6 +385,8 @@ impl App {
 
         let width = (ui.available_width() - SIDE - ui.spacing().item_spacing.x - 24.0).max(100.0);
         let (top, head, step) = self.ruler(ui, width, view, span, playing);
+        self.grid = step / 5.0;
+        self.tolerance = span as f32 / width * 8.0;
         if self.rec.is_some() { self.live(ui, width, view, span); }
 
         let area = egui::ScrollArea::vertical().auto_shrink([false, false]).drag_to_scroll(false).max_height(ui.available_height() - 24.0).show(ui, |ui| {
@@ -401,11 +416,12 @@ impl App {
                         ui.spacing_mut().slider_width = 90.0;
                         let t = &mut self.tracks[i];
                         ui.horizontal(|ui| {
-                            if ui.small_button("▲").on_hover_text(tr("Subir faixa")).clicked() && i > 0 { swap = Some((i, i - 1)); }
-                            if ui.small_button("▼").on_hover_text(tr("Descer faixa")).clicked() { swap = Some((i, i + 1)); }
-                            ui.toggle_value(&mut t.mute, tr("Mudo"));
-                            ui.toggle_value(&mut t.solo, "Solo");
+                            if tool(ui, egui::include_image!("../icons/up.svg"), "") && i > 0 { swap = Some((i, i - 1)); }
+                            if tool(ui, egui::include_image!("../icons/down.svg"), "") { swap = Some((i, i + 1)); }
+                            toggle(ui, egui::include_image!("../icons/mute.svg"), &mut t.mute, tr("Mudo"));
+                            toggle(ui, egui::include_image!("../icons/solo.svg"), &mut t.solo, "Solo");
                         });
+                        if tool(ui, egui::include_image!("../icons/delete.svg"), "") { remove_track = Some(i); }
                         ui.add(egui::Slider::new(&mut t.vol, -30.0..=12.0).text("dB"));
                         ui.add(egui::Slider::new(&mut t.pan, -1.0..=1.0).text("L/R"));
                         ui.small(format!("{}, {} Hz", if t.audio.ch == 1 { "Mono" } else { tr("Estéreo") }, t.audio.rate));
@@ -427,12 +443,12 @@ impl App {
                             if resp.clicked() { self.sel = (s, e); }
                             if resp.drag_started() { self.drag = Some((i, k, f - s)); }
                         } else if self.drag.is_none() {
-                            if resp.drag_started() { self.anchor = f; }
+                            if resp.drag_started() { self.anchor = self.snap(f); }
                             if resp.dragged() {
-                                let f = frame(m.x);
+                                let f = self.snap(frame(m.x));
                                 self.sel = (self.anchor.min(f), self.anchor.max(f));
                             }
-                            if resp.clicked() { self.sel = (frame(m.x), frame(m.x)); }
+                            if resp.clicked() { let c = self.snap(frame(m.x)); self.sel = (c, c); }
                         }
                     }
                     if resp.secondary_clicked() {
@@ -548,6 +564,9 @@ impl App {
                     let r = lanes[dst];
                     let x = ((m.x - r.left()) / r.width()).clamp(0.0, 1.0);
                     let want = (view + (x * span as f32) as usize).saturating_sub(grab);
+                    // encaixa o começo ou o fim do clipe, o que estiver mais perto
+                    let (head, tail) = (self.snap(want), self.snap(want + b - a).saturating_sub(b - a));
+                    let want = if tail != want && (head == want || tail.abs_diff(want) < head.abs_diff(want)) { tail } else { head };
                     let to = clips::free_pos(&self.tracks[dst].clips, b - a, want, (dst == src).then_some(k));
                     let to_x = |f: usize| r.left() + (f as f32 - view as f32) / span as f32 * r.width();
                     let ghost = Rect::from_min_max(pos2(to_x(to), r.top()), pos2(to_x(to + b - a), r.bottom()));
@@ -615,20 +634,14 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if self.welcome { self.welcome_window(ctx); return; }
         if self.play.is_some() || self.rec.is_some() { ctx.request_repaint(); }
         if let Some((s, ..)) = &self.play { s.set_volume(self.out_vol * lin(self.master_db)); }
-        if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-            if self.rec.is_some() || self.position().is_some() { self.stop(); } else { self.start(); }
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::S)) {
-            if ctx.input(|i| i.modifiers.command) { self.save_project(false); } else { self.split(); }
-        }
+        self.shortcuts(ctx);
         self.tick(ctx);
-        if ctx.input(|i| i.key_pressed(egui::Key::Delete)) { self.delete(); }
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) { self.undo_last(); }
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             self.menus(ui);
-            if layout() != 1 {
+            if !self.hide_tools && !self.transport_bottom() {
                 ui.separator();
                 self.toolbar(ui);
             }
@@ -647,12 +660,11 @@ impl eframe::App for App {
             ui.small(&self.status);
         });
         // no estilo Audition, o transporte fica embaixo
-        if layout() == 1 { egui::TopBottomPanel::bottom("transport").show(ctx, |ui| self.toolbar(ui)); }
+        if !self.hide_tools && self.transport_bottom() { egui::TopBottomPanel::bottom("transport").show(ctx, |ui| self.toolbar(ui)); }
         self.mixer(ctx);
-        egui::TopBottomPanel::bottom("master").show(ctx, |ui| self.master_view(ui));
+        if !self.hide_master { egui::TopBottomPanel::bottom("master").show(ctx, |ui| self.master_view(ui)); }
         self.side_panel(ctx);
         egui::CentralPanel::default().show(ctx, |ui| self.timeline(ui));
-        self.welcome_window(ctx);
         self.fx_window(ctx);
     }
 }

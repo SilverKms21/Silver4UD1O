@@ -3,6 +3,8 @@ mod ui;
 mod welcome;
 mod fx;
 mod project;
+mod keys;
+mod view;
 use welcome::tr;
 mod clips;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -21,6 +23,17 @@ struct Master { peaks: Vec<f32>, lufs: f32, peak: f32, key: Vec<(f32, f32, bool,
 
 #[derive(Default)]
 struct App {
+    dock_flip: bool,
+    hide_tools: bool,
+    hide_master: bool,
+    mixer_float: bool,
+    my_layout: Vec<f32>,
+    help: bool,
+    rack_flip: bool,
+    mixer_flip: bool,
+    snap_on: bool,
+    grid: f32,
+    tolerance: f32,
     project: Option<std::path::PathBuf>,
     last_save: Option<Instant>,
     window: (f32, f32),
