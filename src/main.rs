@@ -1,5 +1,6 @@
 mod dsp;
 mod ui;
+mod clips;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use dsp::{db, lin, Audio};
 use rodio::{buffer::SamplesBuffer, OutputStream, OutputStreamHandle, Sink};
@@ -7,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 #[derive(Clone)]
-struct Track { name: String, audio: Audio, vol: f32, mute: bool, solo: bool, pan: f32 }
+struct Track { name: String, audio: Audio, vol: f32, mute: bool, solo: bool, pan: f32, clips: clips::Clips }
 
 struct Rec { _stream: cpal::Stream, buf: Arc<Mutex<Vec<f32>>>, rate: u32, ch: usize, at: usize, peaks: Vec<f32>, done: usize }
 
@@ -16,6 +17,7 @@ struct Master { peaks: Vec<f32>, lufs: f32, peak: f32, key: Vec<(f32, f32, bool,
 
 #[derive(Default)]
 struct App {
+    drag: Option<(usize, usize, usize)>, // faixa, clipe, ponto agarrado
     master: Master,
     master_db: f32,
     tracks: Vec<Track>,
@@ -95,7 +97,8 @@ impl App {
     fn add(&mut self, name: String, a: Audio) {
         if self.tracks.is_empty() { self.rate = a.rate; }
         let audio = convert(&a, self.rate, a.ch);
-        self.tracks.push(Track { name, audio, vol: 0.0, mute: false, solo: false, pan: 0.0 });
+        let clips = vec![(0, audio.frames())];
+        self.tracks.push(Track { name, audio, vol: 0.0, mute: false, solo: false, pan: 0.0, clips });
         self.active = self.tracks.len() - 1;
     }
 
@@ -132,6 +135,7 @@ impl App {
         self.snapshot();
         let au = &mut self.tracks[self.active].audio;
         au.data.drain(a * au.ch..b * au.ch);
+        clips::ripple_remove(&mut self.tracks[self.active].clips, a, b);
         self.sel = (a, a);
     }
 
@@ -145,7 +149,11 @@ impl App {
         let at = self.sel.0 * au.ch;
         if at > au.data.len() { au.data.resize(at, 0.0); }
         let end = (self.sel.1 * au.ch).clamp(at, au.data.len());
+        let (from, to, n) = (self.sel.0, end / au.ch, c.frames());
         au.data.splice(at..end, c.data);
+        let list = &mut self.tracks[self.active].clips;
+        clips::ripple_remove(list, from, to);
+        clips::ripple_insert(list, from, n);
     }
 
     fn mix(&self) -> Audio {
@@ -191,14 +199,28 @@ impl App {
         let gain = self.mic_gain;
         let mono = raw.chunks_exact(ch).map(|f| (f.iter().sum::<f32>() / ch as f32 * gain).clamp(-1.0, 1.0)).collect();
         let project = if self.tracks.is_empty() { rate } else { self.rate };
-        let mut a = convert(&Audio { data: mono, ch: 1, rate }, project, 1);
-        a.data.splice(0..0, std::iter::repeat(0.0).take(at));
+        let a = Audio { data: mono, ch: 1, rate };
+        if self.tracks.is_empty() {
+            self.rate = project;
+            self.new_track();
+        }
         self.snapshot();
-        self.add(format!("Gravação {}", self.tracks.len() + 1), a);
+        let t = &mut self.tracks[self.active];
+        let a = convert(&a, t.audio.rate, t.audio.ch);
+        let pos = clips::free_pos(&t.clips, a.frames(), at, None);
+        t.put(pos, &a.data);
+        self.sel = (pos + a.frames(), pos + a.frames());
+        if pos != at { self.status = "Não coube no cursor: o clipe foi para o espaço livre mais próximo".into(); }
     }
 
     fn record(&mut self) {
         self.stop();
+        // se o cursor está dentro de um clipe, grava logo depois dele
+        let at = self.sel.0;
+        let inside = self.tracks.get(self.active)
+            .and_then(|t| t.clips.iter().find(|c| at >= c.0 && at < c.1));
+        let at = inside.map_or(at, |c| c.1);
+        self.sel = (at, at);
         match open_mic(self.sel.0, self.mic.as_deref()) {
             Ok(r) => {
                 if self.tracks.is_empty() { self.rate = r.rate; }
