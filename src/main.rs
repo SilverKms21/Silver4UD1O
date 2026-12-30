@@ -2,6 +2,7 @@ mod dsp;
 mod ui;
 mod welcome;
 mod fx;
+mod project;
 use welcome::tr;
 mod clips;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -20,6 +21,9 @@ struct Master { peaks: Vec<f32>, lufs: f32, peak: f32, key: Vec<(f32, f32, bool,
 
 #[derive(Default)]
 struct App {
+    project: Option<std::path::PathBuf>,
+    last_save: Option<Instant>,
+    window: (f32, f32),
     track_drag: Option<usize>,
     fx_open: Option<usize>,
     fx_values: Vec<Vec<f32>>,
@@ -250,6 +254,7 @@ impl App {
     }
 
     fn import_path(&mut self, p: std::path::PathBuf) {
+        if p.extension().is_some_and(|e| e == "s4ud") { return self.open_project(&p); }
         self.stop();
         match Audio::load(&p) {
             Ok(a) if (1..=2).contains(&a.ch) && a.frames() > 0 => {
@@ -281,9 +286,13 @@ impl App {
 fn main() -> eframe::Result<()> {
     let mics = cpal::default_host().input_devices()
         .map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
-    let mut app = App { zoom: 1.0, out_vol: 1.0, mic_gain: 1.0, mics, ..Default::default() };
+    let mut app = App { window: (1200.0, 800.0), zoom: 1.0, out_vol: 1.0, mic_gain: 1.0, mics, ..Default::default() };
     app.load_config();
-    eframe::run_native("Silver4UD1O", Default::default(), Box::new(|cc| {
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default().with_inner_size([app.window.0, app.window.1]),
+        ..Default::default()
+    };
+    eframe::run_native("Silver4UD1O", options, Box::new(|cc| {
         ui::theme(&cc.egui_ctx, app.light);
         Box::new(app)
     }))

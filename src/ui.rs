@@ -7,7 +7,19 @@ const CLIP_COLORS: [Color32; 3] = [
     Color32::from_rgb(20, 145, 120),
     Color32::from_rgb(150, 80, 200),
 ];
-const ACCENT: Color32 = Color32::from_rgb(110, 140, 255);
+
+static LAYOUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub fn layout() -> usize { LAYOUT.load(std::sync::atomic::Ordering::Relaxed) }
+pub fn set_layout(n: usize) { LAYOUT.store(n.min(2), std::sync::atomic::Ordering::Relaxed) }
+
+/// Cor de destaque de cada layout
+fn accent() -> Color32 {
+    match layout() {
+        1 => Color32::from_rgb(30, 170, 150),
+        2 => Color32::from_rgb(240, 140, 40),
+        _ => Color32::from_rgb(110, 140, 255),
+    }
+}
 
 pub fn theme(ctx: &egui::Context, light: bool) {
     let rgb = Color32::from_rgb;
@@ -16,7 +28,7 @@ pub fn theme(ctx: &egui::Context, light: bool) {
     v.extreme_bg_color = if light { Color32::WHITE } else { rgb(14, 16, 23) };
     v.faint_bg_color = if light { rgb(218, 222, 234) } else { rgb(36, 40, 54) };
     v.warn_fg_color = if light { rgb(205, 105, 0) } else { Color32::YELLOW }; // cursor
-    v.selection.bg_fill = ACCENT.gamma_multiply(0.6);
+    v.selection.bg_fill = accent().gamma_multiply(0.6);
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
         w.rounding = 8.0.into();
     }
@@ -92,7 +104,18 @@ impl App {
             if ui.button(tr("Boas-vindas")).clicked() {
                 self.welcome = true;
             }
+            ui.menu_button("Layout", |ui| {
+                for (n, name) in ["Audacity", "Audition", "FL Studio"].into_iter().enumerate() {
+                    if ui.radio(layout() == n, name).clicked() {
+                        set_layout(n);
+                        theme(ui.ctx(), self.light);
+                        self.save_config();
+                        ui.close_menu();
+                    }
+                }
+            });
             ui.menu_button(tr("Arquivo"), |ui| {
+                self.project_menu(ui);
                 if ui.button(tr("Importar WAV…")).clicked() { ui.close_menu(); self.import(); }
                 if ui.button(tr("Exportar mixagem…")).clicked() { ui.close_menu(); self.export(); }
             });
@@ -193,7 +216,7 @@ impl App {
             p.rect_filled(r, 0.0, ui.visuals().faint_bg_color);
             if self.sel.1 > self.sel.0 {
                 let s = Rect::from_min_max(pos2(to_x(self.sel.0 as f32), r.top()), pos2(to_x(self.sel.1 as f32), r.bottom()));
-                p.rect_filled(s, 0.0, ACCENT.gamma_multiply(0.4));
+                p.rect_filled(s, 0.0, accent().gamma_multiply(0.4));
             }
             // intervalo entre marcas, conforme o zoom
             let secs = span as f32 / rate;
@@ -355,7 +378,7 @@ impl App {
                 if !name.starts_with("Faixa ") && !name.starts_with("Track ") {
                     title = format!("{title}  •  {}", name.chars().take(40).collect::<String>());
                 }
-                let fill = if self.active == i { ACCENT.gamma_multiply(0.45) } else { ui.visuals().faint_bg_color };
+                let fill = if self.active == i { accent().gamma_multiply(0.45) } else { ui.visuals().faint_bg_color };
                 ui.painter().rect_filled(bar, 0.0, fill);
                 ui.painter().text(bar.center(), Align2::CENTER_CENTER, title,
                     FontId::proportional(14.0), ui.visuals().strong_text_color());
@@ -456,7 +479,7 @@ impl App {
                     p.rect_filled(r, 0.0, ui.visuals().extreme_bg_color);
                     if self.active == i {
                         let s = Rect::from_min_max(pos2(to_x(self.sel.0), r.top()), pos2(to_x(self.sel.1), r.bottom()));
-                        p.rect_filled(s, 0.0, ACCENT.gamma_multiply(0.25));
+                        p.rect_filled(s, 0.0, accent().gamma_multiply(0.25));
                     }
                     for (k, &(s, e)) in self.tracks[i].clips.iter().enumerate() {
                         let x = |f: usize| r.left() + (f as f32 - view as f32) / span as f32 * r.width();
@@ -475,7 +498,7 @@ impl App {
                             if a >= b { continue; }
                             let h = au.data[a * au.ch + c..b * au.ch].iter().step_by(au.ch)
                                 .fold(0.0f32, |m, s| m.max(s.abs())).min(1.0) * lane * 0.47;
-                            p.vline(r.left() + x as f32, mid - h..=mid + h, Stroke::new(1.0_f32, ACCENT));
+                            p.vline(r.left() + x as f32, mid - h..=mid + h, Stroke::new(1.0_f32, accent()));
                         }
                     }
                     let boxed = |s: usize, e: usize| Rect::from_min_max(pos2(to_x(s), r.top()), pos2(to_x(e), r.bottom()));
@@ -501,7 +524,7 @@ impl App {
                     }
                 });
                 // moldura da faixa: mais forte na faixa ativa
-                let stroke = if self.active == i { Stroke::new(3.0_f32, ACCENT) }
+                let stroke = if self.active == i { Stroke::new(3.0_f32, accent()) }
                     else { Stroke::new(1.5_f32, Color32::GRAY) };
                 ui.painter().rect_stroke(row.response.rect.expand(2.0), 0.0, stroke);
                 ui.add_space(12.0);
@@ -575,19 +598,30 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.stop();
+        self.autosave();
+        self.save_config();
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if self.play.is_some() || self.rec.is_some() { ctx.request_repaint(); }
         if let Some((s, ..)) = &self.play { s.set_volume(self.out_vol * lin(self.master_db)); }
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
             if self.rec.is_some() || self.position().is_some() { self.stop(); } else { self.start(); }
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::S)) { self.split(); }
+        if ctx.input(|i| i.key_pressed(egui::Key::S)) {
+            if ctx.input(|i| i.modifiers.command) { self.save_project(false); } else { self.split(); }
+        }
+        self.tick(ctx);
         if ctx.input(|i| i.key_pressed(egui::Key::Delete)) { self.delete(); }
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) { self.undo_last(); }
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             self.menus(ui);
-            ui.separator();
-            self.toolbar(ui);
+            if layout() != 1 {
+                ui.separator();
+                self.toolbar(ui);
+            }
         });
         egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
             let r = self.rate.max(1) as f32;
@@ -602,7 +636,11 @@ impl eframe::App for App {
             });
             ui.small(&self.status);
         });
+        // no estilo Audition, o transporte fica embaixo
+        if layout() == 1 { egui::TopBottomPanel::bottom("transport").show(ctx, |ui| self.toolbar(ui)); }
+        self.mixer(ctx);
         egui::TopBottomPanel::bottom("master").show(ctx, |ui| self.master_view(ui));
+        self.side_panel(ctx);
         egui::CentralPanel::default().show(ctx, |ui| self.timeline(ui));
         self.welcome_window(ctx);
         self.fx_window(ctx);

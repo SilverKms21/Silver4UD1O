@@ -7,7 +7,7 @@ use eframe::egui;
 type P = (&'static str, &'static str, f32, f32, f32, &'static str);
 pub struct Fx { pt: &'static str, en: &'static str, params: &'static [P], run: fn(&mut Audio, &[f32]) }
 
-fn txt(pt: &'static str, en: &'static str) -> &'static str { if welcome::english() { en } else { pt } }
+pub(super) fn txt(pt: &'static str, en: &'static str) -> &'static str { if welcome::english() { en } else { pt } }
 
 const fn preset(d: [f32; 9]) -> [P; 9] {
     [
@@ -79,6 +79,10 @@ pub const LIST: &[Fx] = &[
     Fx { pt: "Silenciar", en: "Silence", params: &[], run: |a, _| a.data.fill(0.0) },
 ];
 
+pub fn defaults() -> Vec<Vec<f32>> {
+    LIST.iter().map(|f| f.params.iter().map(|p| p.4).collect()).collect()
+}
+
 impl App {
     pub fn fx_menu(&mut self, ui: &mut egui::Ui) {
         for (i, fx) in LIST.iter().enumerate() {
@@ -94,7 +98,7 @@ impl App {
     pub fn fx_window(&mut self, ctx: &egui::Context) {
         let Some(i) = self.fx_open else { return };
         if self.fx_values.len() != LIST.len() {
-            self.fx_values = LIST.iter().map(|f| f.params.iter().map(|p| p.4).collect()).collect();
+            self.fx_values = defaults();
         }
         let fx = &LIST[i];
         let (mut open, mut apply, mut undo) = (true, false, false);

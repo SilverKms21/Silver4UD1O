@@ -46,8 +46,11 @@ ffmpeg -i video.mp4 -vn -ac 2 -ar 48000 audio.wav
 ffmpeg -i video.mp4 -i mixagem.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k final.mp4
 ```
 
+## Projetos e layouts
+Os projetos são salvos em `.s4ud`. O salvamento automático roda a cada 5 minutos. O menu **Layout** oferece os estilos Audacity, Audition e FL Studio.
+
 ## Limitações
-- Não há arquivo de projeto: **exporte antes de fechar**, ou a edição se perde.
+- O salvamento automático mantém um único arquivo de recuperação (`~/.silver4ud1o_autosave.s4ud`); salve seu projeto com Ctrl+S.
 - Só WAV (mono ou estéreo).
 - Não há compensação de latência na gravação.
 - O limitador mede pico de amostra, não *true peak*.

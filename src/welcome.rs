@@ -120,7 +120,7 @@ impl App {
                 Some(("mic", v)) => self.mic = Some(v.into()),
                 Some(("out", v)) => self.output = Some(v.into()),
                 Some(("recent", v)) => self.recent.push(v.into()),
-                _ => {}
+                _ => self.load_ui_line(line),
             }
         }
     }
@@ -131,6 +131,7 @@ impl App {
         if let Some(m) = &self.mic { s += &format!("mic={m}\n"); }
         if let Some(o) = &self.output { s += &format!("out={o}\n"); }
         for p in &self.recent { s += &format!("recent={}\n", p.display()); }
+        s += &self.ui_state();
         let _ = std::fs::write(config(), s); // sem permissão: só não lembra
     }
 
