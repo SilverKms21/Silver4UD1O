@@ -1295,16 +1295,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "95ed5e28ad74ffc073f621053b6e5e3e71a105add6990d4a060a455a52a53057"
 
 [[package]]
-name = "estudio-audio"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "hound",
- "rfd",
- "rodio",
-]
-
-[[package]]
 name = "event-listener"
 version = "2.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3045,6 +3035,17 @@ checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
 dependencies = [
  "errno",
  "libc",
+]
+
+[[package]]
+name = "silver4ud1o"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "eframe",
+ "hound",
+ "rfd",
+ "rodio",
 ]
 
 [[package]]

@@ -1,13 +1,13 @@
 mod dsp;
+mod ui;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use dsp::{db, lin, Audio};
-use eframe::egui::{self, pos2, vec2, Color32, Rect, Sense, Stroke};
 use rodio::{buffer::SamplesBuffer, OutputStream, OutputStreamHandle, Sink};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 #[derive(Clone)]
-struct Track { name: String, audio: Audio, vol: f32, mute: bool, solo: bool }
+struct Track { name: String, audio: Audio, vol: f32, mute: bool, solo: bool, pan: f32 }
 
 struct Rec { _stream: cpal::Stream, buf: Arc<Mutex<Vec<f32>>>, rate: u32, ch: usize, at: usize }
 
@@ -26,6 +26,11 @@ struct App {
     play: Option<(Sink, Instant, usize)>,
     rec: Option<Rec>,
     status: String,
+    paused: Option<Instant>,
+    out_vol: f32,
+    mic_gain: f32,
+    mics: Vec<String>,
+    mic: Option<String>, // None = microfone padrão
 }
 
 /// Converte taxa de amostragem (interpolação linear) e número de canais
@@ -54,8 +59,13 @@ fn input<T: cpal::SizedSample>(d: &cpal::Device, c: &cpal::StreamConfig, buf: Ar
     }, |e| eprintln!("{e}"), None)
 }
 
-fn open_mic(at: usize) -> Result<Rec, String> {
-    let d = cpal::default_host().default_input_device().ok_or("nenhum microfone")?;
+fn open_mic(at: usize, name: Option<&str>) -> Result<Rec, String> {
+    let host = cpal::default_host();
+    let d = match name {
+        Some(n) => host.input_devices().map_err(|e| e.to_string())?
+            .find(|d| d.name().is_ok_and(|x| x == n)),
+        None => host.default_input_device(),
+    }.ok_or("microfone não encontrado")?;
     let cfg = d.default_input_config().map_err(|e| e.to_string())?;
     let buf = Arc::new(Mutex::new(Vec::new()));
     let c = cfg.config();
@@ -79,7 +89,7 @@ impl App {
     fn add(&mut self, name: String, a: Audio) {
         if self.tracks.is_empty() { self.rate = a.rate; }
         let audio = convert(&a, self.rate, a.ch);
-        self.tracks.push(Track { name, audio, vol: 0.0, mute: false, solo: false });
+        self.tracks.push(Track { name, audio, vol: 0.0, mute: false, solo: false, pan: 0.0 });
         self.active = self.tracks.len() - 1;
     }
 
@@ -140,8 +150,8 @@ impl App {
             if n > data.len() { data.resize(n, 0.0); }
             let g = lin(t.vol);
             for (i, f) in t.audio.data.chunks(t.audio.ch).enumerate() {
-                data[2 * i] += f[0] * g;
-                data[2 * i + 1] += f[t.audio.ch - 1] * g;
+                data[2 * i] += f[0] * g * (1.0 - t.pan).min(1.0);
+                data[2 * i + 1] += f[t.audio.ch - 1] * g * (1.0 + t.pan).min(1.0);
             }
         }
         Audio { data, ch: 2, rate: self.rate.max(1) }
@@ -162,6 +172,7 @@ impl App {
 
     fn stop_play(&mut self) {
         if let Some((s, ..)) = self.play.take() { s.stop(); }
+        self.paused = None;
     }
 
     /// Para a reprodução e, se houver gravação, cria a nova faixa
@@ -171,7 +182,8 @@ impl App {
         drop(_stream);
         let raw = buf.lock().map(|b| b.clone()).unwrap_or_default();
         if raw.len() < ch { return; }
-        let mono = raw.chunks_exact(ch).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
+        let gain = self.mic_gain;
+        let mono = raw.chunks_exact(ch).map(|f| (f.iter().sum::<f32>() / ch as f32 * gain).clamp(-1.0, 1.0)).collect();
         let project = if self.tracks.is_empty() { rate } else { self.rate };
         let mut a = convert(&Audio { data: mono, ch: 1, rate }, project, 1);
         a.data.splice(0..0, std::iter::repeat(0.0).take(at));
@@ -181,7 +193,7 @@ impl App {
 
     fn record(&mut self) {
         self.stop();
-        match open_mic(self.sel.0) {
+        match open_mic(self.sel.0, self.mic.as_deref()) {
             Ok(r) => {
                 self.rec = Some(r);
                 self.start(); // toca as outras faixas como guia
@@ -216,66 +228,6 @@ impl App {
         };
     }
 
-    fn tracks_ui(&mut self, ui: &mut egui::Ui) {
-        if self.tracks.is_empty() {
-            ui.label("Clique em ● Gravar ou Importar para começar.");
-            return;
-        }
-        let longest = self.tracks.iter().map(|t| t.audio.frames()).max().unwrap_or(1).max(1);
-        let span = ((longest as f32 / self.zoom) as usize).max(100);
-        let max_view = longest.saturating_sub(span);
-        self.view = self.view.min(max_view);
-        ui.add(egui::Slider::new(&mut self.view, 0..=max_view).show_value(false).text("rolar"));
-        let secs = |f: usize| f as f32 / self.rate as f32;
-        ui.label(format!("Cursor {:.2}s | seleção {:.2}s", secs(self.sel.0), secs(self.sel.1 - self.sel.0)));
-        let (view, playing) = (self.view, self.play.as_ref().filter(|p| !p.0.empty())
-            .map(|p| p.2 + (p.1.elapsed().as_secs_f32() * self.rate as f32) as usize));
-        for i in 0..self.tracks.len() {
-            let t = &mut self.tracks[i];
-            ui.horizontal(|ui| {
-                if ui.selectable_label(self.active == i, t.name.as_str()).clicked() { self.active = i; }
-                ui.toggle_value(&mut t.mute, "Mudo");
-                ui.toggle_value(&mut t.solo, "Solo");
-                ui.add(egui::Slider::new(&mut t.vol, -30.0..=12.0).suffix(" dB"));
-            });
-            let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 110.0), Sense::click_and_drag());
-            let r = resp.rect;
-            let frame = |x: f32| view + (((x - r.left()) / r.width()).clamp(0.0, 1.0) * span as f32) as usize;
-            let to_x = |f: usize| r.left() + (f as f32 - view as f32) / span as f32 * r.width();
-            if let Some(m) = resp.interact_pointer_pos() {
-                self.active = i;
-                if resp.drag_started() {
-                    self.anchor = frame(ui.input(|i| i.pointer.press_origin()).unwrap_or(m).x);
-                }
-                if resp.dragged() {
-                    let f = frame(m.x);
-                    self.sel = (self.anchor.min(f), self.anchor.max(f));
-                }
-                if resp.clicked() { self.sel = (frame(m.x), frame(m.x)); }
-            }
-            let p = p.with_clip_rect(r);
-            p.rect_filled(r, 4.0, Color32::from_rgb(20, 24, 32));
-            if self.active == i {
-                let s = Rect::from_min_max(pos2(to_x(self.sel.0), r.top()), pos2(to_x(self.sel.1), r.bottom()));
-                p.rect_filled(s, 0.0, Color32::from_rgb(55, 75, 115));
-            }
-            let au = &self.tracks[i].audio;
-            let cols = r.width() as usize;
-            for x in 0..cols {
-                let a = (view + x * span / cols).min(au.frames());
-                let b = (view + (x + 1) * span / cols).min(au.frames());
-                if a >= au.frames() { break; }
-                let h = au.data[a * au.ch..b * au.ch].iter().fold(0.0f32, |m, s| m.max(s.abs())).min(1.0) * 52.0;
-                let px = r.left() + x as f32;
-                p.line_segment([pos2(px, r.center().y - h), pos2(px, r.center().y + h)],
-                    Stroke::new(1.0, Color32::from_rgb(190, 200, 215)));
-            }
-            p.vline(to_x(self.sel.0), r.y_range(), Stroke::new(1.0, Color32::WHITE));
-            if let Some(pos) = playing {
-                p.vline(to_x(pos), r.y_range(), Stroke::new(2.0, Color32::YELLOW));
-            }
-        }
-    }
 }
 
 fn preset(a: &mut Audio, alvo: f32, gate: bool) {
@@ -286,66 +238,12 @@ fn preset(a: &mut Audio, alvo: f32, gate: bool) {
     a.normalize(alvo, -1.0);
 }
 
-impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if self.play.is_some() || self.rec.is_some() { ctx.request_repaint(); }
-        if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-            if self.rec.is_some() || self.play.as_ref().is_some_and(|p| !p.0.empty()) { self.stop(); } else { self.start(); }
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::Delete)) { self.delete(); }
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.heading("Silver4UD1O");
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("● Gravar").clicked() { self.record(); }
-                if ui.button("▶ Tocar").clicked() { self.stop(); self.start(); }
-                if ui.button("■ Parar").clicked() { self.stop(); }
-                ui.separator();
-                if ui.button("Importar WAV").clicked() { self.import(); }
-                if ui.button("Exportar mixagem").clicked() { self.export(); }
-                ui.separator();
-                if ui.button("Zoom +").clicked() { self.zoom = (self.zoom * 2.0).min(512.0); self.view = self.sel.0; }
-                if ui.button("Zoom -").clicked() { self.zoom = (self.zoom / 2.0).max(1.0); }
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Desfazer").clicked() {
-                    self.stop();
-                    if let Some(t) = self.undo.pop() {
-                        self.tracks = t;
-                        self.active = self.active.min(self.tracks.len().saturating_sub(1));
-                    }
-                }
-                if ui.button("Recortar").clicked() { self.copy(true); }
-                if ui.button("Copiar").clicked() { self.copy(false); }
-                if ui.button("Colar").clicked() { self.paste(); }
-                if ui.button("Apagar").clicked() { self.delete(); }
-                if ui.button("Remover faixa").clicked() && self.active < self.tracks.len() {
-                    self.stop();
-                    self.snapshot();
-                    self.tracks.remove(self.active);
-                    self.active = 0;
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Efeitos:");
-                if ui.button("Silenciar").clicked() { self.effect(|a| a.data.fill(0.0)); }
-                if ui.button("Fade in").clicked() { self.effect(|a| a.fade(0, a.frames(), true)); }
-                if ui.button("Fade out").clicked() { self.effect(|a| a.fade(0, a.frames(), false)); }
-                if ui.button("Remover ronco").clicked() { self.effect(|a| a.highpass(80.0)); }
-                if ui.button("Redutor de ruído").clicked() { self.effect(|a| a.gate(-45.0, 12.0)); }
-                if ui.button("De-esser").clicked() { self.effect(|a| a.deess(-28.0)); }
-                if ui.button("Compressor").clicked() { self.effect(|a| a.compress(-20.0, 3.0)); }
-                if ui.button("★ YouTube").clicked() { self.effect(|a| preset(a, -14.0, true)); }
-                if ui.button("★ Dublagem").clicked() { self.effect(|a| preset(a, -23.0, false)); }
-            });
-        });
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| ui.label(&self.status));
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().drag_to_scroll(false).show(ui, |ui| self.tracks_ui(ui));
-        });
-    }
-}
-
 fn main() -> eframe::Result<()> {
-    eframe::run_native("Silver4UD1O", Default::default(),
-        Box::new(|_| Box::new(App { zoom: 1.0, ..Default::default() })))
+    let mics = cpal::default_host().input_devices()
+        .map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
+    let app = App { zoom: 1.0, out_vol: 1.0, mic_gain: 1.0, mics, ..Default::default() };
+    eframe::run_native("Silver4UD1O", Default::default(), Box::new(|cc| {
+        ui::theme(&cc.egui_ctx);
+        Box::new(app)
+    }))
 }
