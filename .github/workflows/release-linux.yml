@@ -1,69 +1,28 @@
-name: Build Debian e AppImage
-
-on:
-  push:
-    branches: [ main ]
-    tags: [ 'v*' ]
-  workflow_dispatch:
-
-permissions:
-  contents: write
-
-env:
-  BIN_NAME: Silver4UD1O
-
-jobs:
-  build-linux:
-    runs-on: ubuntu-22.04
-
-    steps:
-      - name: Baixar código
-        uses: actions/checkout@v4
-
-      - name: Configurar Rust
-        uses: moonrepo/setup-rust@v1
-
-      - name: Instalar dependências de sistema (ajuste se usar ALSA/PipeWire/GUI)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config libfuse2 file desktop-file-utils
-
-      - name: Compilar binário em release
-        run: cargo build --release
-
-      - name: Gerar pacote Debian (.deb)
-        run: |
-          cargo install cargo-deb --locked
-          cargo deb --no-build
-
-      - name: Instalar linuxdeploy
-        id: linuxdeploy
-        uses: miurahr/install-linuxdeploy-action@v1.8.0
-        with:
-          plugins: appimage
-
       - name: Gerar AppImage
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
         run: |
+          BIN_PATH="target/release/${BIN_NAME}"
+          if [ ! -f "$BIN_PATH" ]; then
+            BIN_PATH=$(find target/release -maxdepth 1 -type f -executable ! -name "*.so" ! -name "*.d" | head -n 1)
+          fi
+          echo "Empacotando binário: $BIN_PATH"
+
+          curl -fsSL -o linuxdeploy-x86_64.AppImage \
+            https://github.com
+          chmod +x linuxdeploy-x86_64.AppImage
+
           cat > icon.svg << 'EOF'
-          <svg xmlns="http://w3.org" width="256" height="256">
+          <svg xmlns="http://w3.org" width="256" height="256" viewBox="0 0 256 256">
             <rect width="256" height="256" rx="48" fill="#4c1d95"/>
             <text x="128" y="148" font-size="72" text-anchor="middle" fill="#ffffff" font-family="sans-serif">S4A</text>
           </svg>
           EOF
 
-          ${{ steps.linuxdeploy.outputs.linuxdeploy }} \
+          ./linuxdeploy-x86_64.AppImage \
             --appdir AppDir \
-            --executable "target/release/${BIN_NAME}" \
+            --executable "$BIN_PATH" \
             --icon-file icon.svg \
             --create-desktop-file \
             --output appimage
 
-      - name: Enviar artefatos (.deb e .AppImage)
-        uses: actions/upload-artifact@v4
-        with:
-          name: Silver4UD1O-linux-x86_64
-          path: |
-            target/debian/*.deb
-            *.AppImage
