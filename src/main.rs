@@ -1,6 +1,7 @@
 mod dsp;
 mod ui;
 mod welcome;
+mod fx;
 use welcome::tr;
 mod clips;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -19,6 +20,9 @@ struct Master { peaks: Vec<f32>, lufs: f32, peak: f32, key: Vec<(f32, f32, bool,
 
 #[derive(Default)]
 struct App {
+    track_drag: Option<usize>,
+    fx_open: Option<usize>,
+    fx_values: Vec<Vec<f32>>,
     welcome: bool,
     recent: Vec<std::path::PathBuf>,
     outs: Vec<String>,

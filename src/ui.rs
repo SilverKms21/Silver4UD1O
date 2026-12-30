@@ -31,7 +31,7 @@ fn meter(ui: &mut egui::Ui, label: &str, peak: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(180.0, 10.0), Sense::hover());
     let level = ((db(peak) + 60.0) / 60.0).clamp(0.0, 1.0);
     let color = if peak > 0.89 { Color32::RED } else { Color32::from_rgb(70, 215, 140) };
-    ui.painter().rect_filled(r, 5.0, ui.visuals().widgets.inactive.bg_fill);
+    ui.painter().rect_filled(r, 0.0, ui.visuals().widgets.inactive.bg_fill);
     let fill = Rect::from_min_size(r.min, vec2(r.width() * level, r.height()));
     ui.painter().rect_filled(fill, 5.0, color);
 }
@@ -74,7 +74,7 @@ impl App {
         }).sum::<f32>() * self.out_vol
     }
 
-    fn undo_last(&mut self) {
+    pub(super) fn undo_last(&mut self) {
         self.stop();
         if let Some(t) = self.undo.pop() {
             self.tracks = t;
@@ -113,28 +113,7 @@ impl App {
                 }
             });
             ui.menu_button(tr("Efeitos"), |ui| {
-                let list: &[(&str, fn(&mut Audio))] = &[
-                    ("★ YouTube (-14 LUFS)", |a| a.preset(-14.0, 1.0, 3.0, Audio::clear_voice)),
-                    ("★ Podcast (-16 LUFS)", |a| a.preset(-16.0, 1.0, 3.0, Audio::warm_voice)),
-                    (tr("★ Dublagem (-23 LUFS)"), |a| a.preset(-23.0, 0.7, 2.0, |a| a.eq(dsp::Band::Peak, 300.0, -1.5, 1.0))),
-                    (tr("★ Voz de rádio"), |a| a.preset(-16.0, 1.0, 4.5, |a| { a.warm_voice(); a.clear_voice(); })),
-                    (tr("Redução de ruído (leve)"), |a| a.denoise(0.7, -12.0)),
-                    (tr("Redução de ruído (forte)"), |a| a.denoise(1.5, -24.0)),
-                    (tr("Remover ronco"), |a| a.highpass(80.0)),
-                    (tr("EQ: voz clara"), |a| { a.clear_voice(); a.limit(-1.0); }),
-                    (tr("EQ: voz quente"), |a| { a.warm_voice(); a.limit(-1.0); }),
-                    ("De-esser", |a| a.leveled(|a| a.deess(-28.0))),
-                    (tr("Compressor"), |a| a.leveled(|a| a.compress(-24.0, 3.0))),
-                    (tr("Normalizar (-16 LUFS)"), |a| a.normalize(-16.0, -1.0)),
-                    (tr("Efeito telefone"), |a| a.telephone()),
-                    (tr("Efeito sala (reverb)"), |a| { a.room(0.25); a.limit(-1.0); }),
-                    ("Fade in", |a| a.fade(0, a.frames(), true)),
-                    ("Fade out", |a| a.fade(0, a.frames(), false)),
-                    (tr("Silenciar"), |a| a.data.fill(0.0)),
-                ];
-                for &(name, f) in list {
-                    if ui.button(name).clicked() { ui.close_menu(); self.effect(f); }
-                }
+                self.fx_menu(ui);
             });
         });
     }
@@ -162,6 +141,7 @@ impl App {
             ui.separator();
             if ui.button("🔍+").clicked() { self.zoom = (self.zoom * 2.0).min(512.0); self.view = self.sel.0; }
             if ui.button("🔍−").clicked() { self.zoom = (self.zoom / 2.0).max(1.0); }
+            ui.menu_button(RichText::new(format!("🎛 {}", tr("Efeitos"))), |ui| self.fx_menu(ui));
             ui.separator();
             ui.vertical(|ui| {
                 ui.horizontal(|ui| meter(ui, "🎤", self.input_peak()));
@@ -210,7 +190,7 @@ impl App {
             let p = p.with_clip_rect(r);
             let rate = self.rate.max(1) as f32;
             let to_x = |f: f32| r.left() + (f - view as f32) / span as f32 * r.width();
-            p.rect_filled(r, 6.0, ui.visuals().faint_bg_color);
+            p.rect_filled(r, 0.0, ui.visuals().faint_bg_color);
             if self.sel.1 > self.sel.0 {
                 let s = Rect::from_min_max(pos2(to_x(self.sel.0 as f32), r.top()), pos2(to_x(self.sel.1 as f32), r.bottom()));
                 p.rect_filled(s, 0.0, ACCENT.gamma_multiply(0.4));
@@ -284,7 +264,7 @@ impl App {
             });
             let (resp, p) = ui.allocate_painter(vec2(width, 110.0), Sense::hover());
             let r = resp.rect;
-            p.rect_filled(r, 8.0, Color32::from_rgb(255, 60, 70).gamma_multiply(0.15));
+            p.rect_filled(r, 0.0, Color32::from_rgb(255, 60, 70).gamma_multiply(0.15));
             let per = (self.rate.max(1) as f32 / 100.0).max(1.0);
             for x in 0..r.width() as usize {
                 let f = |x: usize| (view + x * span / r.width() as usize).saturating_sub(rec.at);
@@ -325,7 +305,7 @@ impl App {
             ui.vertical(|ui| meter(ui, tr("Saída"), self.output_peak() * gain));
             let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 70.0), Sense::click());
             let r = resp.rect;
-            p.rect_filled(r, 8.0, ui.visuals().extreme_bg_color);
+            p.rect_filled(r, 0.0, ui.visuals().extreme_bg_color);
             let n = self.master.peaks.len().max(1) as f32;
             for (i, v) in self.master.peaks.iter().enumerate() {
                 let h = (v * gain).min(1.0) * 33.0;
@@ -367,14 +347,26 @@ impl App {
             let mut swap = None;
             let mut remove_track = None;
             for i in 0..self.tracks.len() {
+                // cabeçalho: nome centralizado; arraste para trocar faixas de lugar
+                let size = vec2(SIDE + ui.spacing().item_spacing.x + width, 24.0);
+                let (bar, head_resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+                let name = &self.tracks[i].name;
+                let mut title = format!("{} {}", tr("Faixa"), i + 1);
+                if !name.starts_with("Faixa ") && !name.starts_with("Track ") {
+                    title = format!("{title}  •  {}", name.chars().take(40).collect::<String>());
+                }
+                let fill = if self.active == i { ACCENT.gamma_multiply(0.45) } else { ui.visuals().faint_bg_color };
+                ui.painter().rect_filled(bar, 0.0, fill);
+                ui.painter().text(bar.center(), Align2::CENTER_CENTER, title,
+                    FontId::proportional(14.0), ui.visuals().strong_text_color());
+                if head_resp.clicked() { self.active = i; }
+                if head_resp.drag_started() { self.track_drag = Some(i); }
+                head_resp.on_hover_cursor(egui::CursorIcon::Grab);
                 let row = ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(vec2(SIDE, 150.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.set_width(SIDE);
                         ui.spacing_mut().slider_width = 90.0;
                         let t = &mut self.tracks[i];
-                        if ui.selectable_label(self.active == i, RichText::new(t.name.chars().take(22).collect::<String>()).strong()).clicked() {
-                            self.active = i;
-                        }
                         ui.horizontal(|ui| {
                             if ui.small_button("▲").on_hover_text(tr("Subir faixa")).clicked() && i > 0 { swap = Some((i, i - 1)); }
                             if ui.small_button("▼").on_hover_text(tr("Descer faixa")).clicked() { swap = Some((i, i + 1)); }
@@ -461,7 +453,7 @@ impl App {
                         }
                     });
                     let p = p.with_clip_rect(r);
-                    p.rect_filled(r, 8.0, ui.visuals().extreme_bg_color);
+                    p.rect_filled(r, 0.0, ui.visuals().extreme_bg_color);
                     if self.active == i {
                         let s = Rect::from_min_max(pos2(to_x(self.sel.0), r.top()), pos2(to_x(self.sel.1), r.bottom()));
                         p.rect_filled(s, 0.0, ACCENT.gamma_multiply(0.25));
@@ -469,7 +461,7 @@ impl App {
                     for (k, &(s, e)) in self.tracks[i].clips.iter().enumerate() {
                         let x = |f: usize| r.left() + (f as f32 - view as f32) / span as f32 * r.width();
                         let body = Rect::from_min_max(pos2(x(s), r.top()), pos2(x(e), r.bottom()));
-                        p.rect_filled(body, 6.0, CLIP_COLORS[k % 3].gamma_multiply(0.22));
+                        p.rect_filled(body, 0.0, CLIP_COLORS[k % 3].gamma_multiply(0.22));
                     }
                     let au = &self.tracks[i].audio;
                     let lane = r.height() / au.ch as f32;
@@ -493,11 +485,11 @@ impl App {
                         let b = boxed(s, e).shrink2(vec2(2.0, 1.0));
                         if !b.is_positive() { continue; }
                         let head = Rect::from_min_size(b.min, vec2(b.width(), 18.0));
-                        p.rect_filled(head, 4.0, color);
+                        p.rect_filled(head, 0.0, color);
                         let label = format!("✋ {} {}  •  {:.1}s", tr("Clipe"), k + 1, (e - s) as f32 / self.rate.max(1) as f32);
                         p.with_clip_rect(head.intersect(r)).text(head.left_center() + vec2(8.0, 0.0),
                             Align2::LEFT_CENTER, label, FontId::proportional(11.0), Color32::WHITE);
-                        p.rect_stroke(b, 6.0, Stroke::new(2.0_f32, color));
+                        p.rect_stroke(b, 0.0, Stroke::new(2.0_f32, color));
                         // barras grossas marcam o começo e o fim
                         for x in [b.left() + 2.0, b.right() - 2.0] {
                             p.vline(x, b.y_range(), Stroke::new(4.0_f32, color));
@@ -511,7 +503,7 @@ impl App {
                 // moldura da faixa: mais forte na faixa ativa
                 let stroke = if self.active == i { Stroke::new(3.0_f32, ACCENT) }
                     else { Stroke::new(1.5_f32, Color32::GRAY) };
-                ui.painter().rect_stroke(row.response.rect.expand(2.0), 8.0, stroke);
+                ui.painter().rect_stroke(row.response.rect.expand(2.0), 0.0, stroke);
                 ui.add_space(12.0);
             }
             // arrasto de clipe, inclusive para outra faixa
@@ -527,14 +519,26 @@ impl App {
                     let to_x = |f: usize| r.left() + (f as f32 - view as f32) / span as f32 * r.width();
                     let ghost = Rect::from_min_max(pos2(to_x(to), r.top()), pos2(to_x(to + b - a), r.bottom()));
                     let color = ui.visuals().warn_fg_color;
-                    ui.painter().rect_filled(ghost, 6.0, color.gamma_multiply(0.2));
-                    ui.painter().rect_stroke(ghost, 6.0, Stroke::new(3.0_f32, color));
+                    ui.painter().rect_filled(ghost, 0.0, color.gamma_multiply(0.2));
+                    ui.painter().rect_stroke(ghost, 0.0, Stroke::new(3.0_f32, color));
                     if ui.input(|i| i.pointer.any_released()) {
                         self.drag = None;
                         self.move_clip(src, k, dst, to);
                     }
                 }
                 if !ui.input(|i| i.pointer.any_down()) { self.drag = None; }
+            }
+            // soltar uma faixa sobre outra troca as duas de lugar
+            if let Some(src) = self.track_drag {
+                if let (Some(m), false) = (ui.input(|i| i.pointer.latest_pos()), lanes.is_empty()) {
+                    let dst = lanes.iter().position(|r| m.y <= r.bottom() + 8.0).unwrap_or(lanes.len() - 1);
+                    let color = ui.visuals().warn_fg_color;
+                    ui.painter().rect_stroke(lanes[dst], 0.0, Stroke::new(4.0_f32, color));
+                    if ui.input(|i| i.pointer.any_released()) && dst != src {
+                        swap = Some((src, dst));
+                    }
+                }
+                if !ui.input(|i| i.pointer.any_down()) { self.track_drag = None; }
             }
             if let Some(i) = remove_track {
                 self.stop();
@@ -601,5 +605,6 @@ impl eframe::App for App {
         egui::TopBottomPanel::bottom("master").show(ctx, |ui| self.master_view(ui));
         egui::CentralPanel::default().show(ctx, |ui| self.timeline(ui));
         self.welcome_window(ctx);
+        self.fx_window(ctx);
     }
 }

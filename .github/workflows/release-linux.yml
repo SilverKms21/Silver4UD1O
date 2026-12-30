@@ -47,10 +47,10 @@ jobs:
           echo "Empacotando binário: $BIN_PATH"
 
           curl -fL -o linuxdeploy-x86_64.AppImage \
-            "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
+            "https://github.com"
           chmod +x linuxdeploy-x86_64.AppImage
 
-          cat > icon.svg << 'EOF'
+          cat > silver4ud1o.svg << 'EOF'
           <svg xmlns="http://w3.org" width="256" height="256" viewBox="0 0 256 256">
             <rect width="256" height="256" rx="48" fill="#4c1d95"/>
             <text x="128" y="148" font-size="72" text-anchor="middle" fill="#ffffff" font-family="sans-serif">S4A</text>
@@ -60,7 +60,7 @@ jobs:
           ./linuxdeploy-x86_64.AppImage \
             --appdir AppDir \
             --executable "$BIN_PATH" \
-            --icon-file icon.svg \
+            --icon-file silver4ud1o.svg \
             --create-desktop-file \
             --output appimage
 

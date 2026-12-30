@@ -277,24 +277,6 @@ impl Audio {
         self.limit(-1.0);
     }
 
-    pub fn clear_voice(&mut self) {
-        self.eq(Band::Peak, 300.0, -2.5, 1.0);
-        self.eq(Band::Peak, 4000.0, 3.0, 0.9);
-        self.eq(Band::HighShelf, 10000.0, 2.0, 0.7);
-    }
-
-    pub fn warm_voice(&mut self) {
-        self.eq(Band::LowShelf, 160.0, 3.0, 0.7);
-        self.eq(Band::Peak, 3000.0, -1.5, 1.0);
-    }
-
-    pub fn telephone(&mut self) {
-        for _ in 0..2 {
-            self.highpass(350.0);
-            self.eq(Band::LowPass, 3400.0, 0.0, 0.707);
-        }
-    }
-
     /// Reverberação curta de sala (filtros comb e passa-tudo)
     pub fn room(&mut self, mix: f32) {
         for ch in 0..self.ch {
@@ -322,17 +304,5 @@ impl Audio {
             }
             for (f, w) in self.data.chunks_mut(self.ch).zip(wet) { f[ch] += w * mix; }
         }
-    }
-
-    /// Cadeia completa: limpeza, equalização, dinâmica e loudness final
-    pub fn preset(&mut self, alvo: f32, ruido: f32, ratio: f32, voz: fn(&mut Audio)) {
-        self.highpass(75.0);
-        self.denoise(ruido, -18.0);
-        voz(self);
-        self.leveled(|a| {
-            a.deess(-28.0);
-            a.compress(-24.0, ratio);
-        });
-        self.normalize(alvo, -1.0);
     }
 }

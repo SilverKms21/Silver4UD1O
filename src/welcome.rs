@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 static EN: AtomicBool = AtomicBool::new(false);
 
+pub fn english() -> bool { EN.load(Relaxed) }
+
 pub fn tr(pt: &'static str) -> &'static str {
     if !EN.load(Relaxed) { return pt; }
     match pt {
