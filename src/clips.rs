@@ -73,21 +73,24 @@ impl App {
         self.sel = (at, at);
     }
 
-    pub fn move_clip(&mut self, i: usize, k: usize, to: usize) {
-        if self.rec.is_some() { return; }
+    /// Move o clipe `k` da faixa `i` para a posição `to` da faixa `j`
+    pub fn move_clip(&mut self, i: usize, k: usize, j: usize, to: usize) {
+        if self.rec.is_some() || j >= self.tracks.len() { return; }
         let Some(&(s, e)) = self.tracks.get(i).and_then(|t| t.clips.get(k)) else { return };
-        if s == to { return; }
+        if i == j && s == to { return; }
         self.stop();
         self.snapshot();
-        let t = &mut self.tracks[i];
-        let ch = t.audio.ch;
-        let part = t.audio.data[s * ch..e * ch].to_vec();
-        t.audio.data[s * ch..e * ch].fill(0.0);
-        t.clips.remove(k);
-        t.put(to, &part);
-        let end = t.clips.iter().map(|c| c.1).max().unwrap_or(0);
-        t.audio.data.truncate(end * ch);
-        self.active = i;
+        let src = &mut self.tracks[i];
+        let ch = src.audio.ch;
+        let part = Audio { data: src.audio.data[s * ch..e * ch].to_vec(), ch, rate: src.audio.rate };
+        src.audio.data[s * ch..e * ch].fill(0.0);
+        src.clips.remove(k);
+        let end = src.clips.iter().map(|c| c.1).max().unwrap_or(0);
+        src.audio.data.truncate(end * ch);
+        let dst = &mut self.tracks[j];
+        let part = convert(&part, dst.audio.rate, dst.audio.ch); // mono <-> estéreo
+        dst.put(to, &part.data);
+        self.active = j;
         self.sel = (to, to + e - s);
     }
 }

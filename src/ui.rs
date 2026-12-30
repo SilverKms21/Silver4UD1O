@@ -348,8 +348,10 @@ impl App {
 
         egui::ScrollArea::vertical().drag_to_scroll(false).max_height(ui.available_height() - 24.0).show(ui, |ui| {
             if self.tracks.is_empty() && self.rec.is_none() { ui.label("Grave (⏺) ou importe um WAV pelo menu Arquivo."); }
+            let mut lanes: Vec<Rect> = Vec::new();
+            let mut swap = None;
             for i in 0..self.tracks.len() {
-                ui.horizontal(|ui| {
+                let row = ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(vec2(SIDE, 150.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.set_min_width(SIDE);
                         let t = &mut self.tracks[i];
@@ -357,6 +359,8 @@ impl App {
                             self.active = i;
                         }
                         ui.horizontal(|ui| {
+                            if ui.small_button("▲").on_hover_text("Subir faixa").clicked() && i > 0 { swap = Some((i, i - 1)); }
+                            if ui.small_button("▼").on_hover_text("Descer faixa").clicked() { swap = Some((i, i + 1)); }
                             ui.toggle_value(&mut t.mute, "Mudo");
                             ui.toggle_value(&mut t.solo, "Solo");
                         });
@@ -366,6 +370,7 @@ impl App {
                     });
                     let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 150.0), Sense::click_and_drag());
                     let r = resp.rect;
+                    lanes.push(r);
                     let frame = |x: f32| view + (((x - r.left()) / r.width()).clamp(0.0, 1.0) * span as f32) as usize;
                     let to_x = |f: usize| r.left() + (f as f32 - view as f32) / span as f32 * r.width();
                     if let Some(m) = resp.interact_pointer_pos() {
@@ -430,24 +435,49 @@ impl App {
                         for x in [b.left() + 2.0, b.right() - 2.0] {
                             p.vline(x, b.y_range(), Stroke::new(4.0_f32, color));
                         }
-                    }
-                    if let Some((t, k, grab)) = self.drag {
-                        if let (true, Some(x)) = (t == i, ui.input(|i| i.pointer.latest_pos()).map(|m| m.x)) {
-                            if let Some(&(s, e)) = self.tracks[i].clips.get(k) {
-                                let want = frame(x).saturating_sub(grab);
-                                let to = clips::free_pos(&self.tracks[i].clips, e - s, want, Some(k));
-                                p.rect_stroke(boxed(to, to + e - s), 4.0, Stroke::new(2.0_f32, ui.visuals().warn_fg_color));
-                                if resp.drag_stopped() {
-                                    self.drag = None;
-                                    self.move_clip(i, k, to);
-                                }
-                            }
+                        // linha de contraste no limite exato de cada clipe
+                        for x in [b.left(), b.right()] {
+                            p.vline(x, b.y_range(), Stroke::new(1.5_f32, ui.visuals().strong_text_color()));
                         }
                     }
                     p.vline(to_x(self.sel.0), r.y_range(), Stroke::new(1.0_f32, ui.visuals().strong_text_color()));
                     if let Some(pos) = playing { p.vline(to_x(pos), r.y_range(), Stroke::new(2.0_f32, ui.visuals().warn_fg_color)); }
                 });
-                ui.add_space(6.0);
+                // moldura da faixa: mais forte na faixa ativa
+                let stroke = if self.active == i { Stroke::new(3.0_f32, ACCENT) }
+                    else { Stroke::new(1.5_f32, Color32::GRAY) };
+                ui.painter().rect_stroke(row.response.rect.expand(2.0), 8.0, stroke);
+                ui.add_space(12.0);
+            }
+            // arrasto de clipe, inclusive para outra faixa
+            if let Some((src, k, grab)) = self.drag {
+                let mouse = ui.input(|i| i.pointer.latest_pos());
+                let clip = self.tracks.get(src).and_then(|t| t.clips.get(k)).copied();
+                if let (Some(m), Some((a, b)), false) = (mouse, clip, lanes.is_empty()) {
+                    let dst = lanes.iter().position(|r| m.y <= r.bottom() + 8.0).unwrap_or(lanes.len() - 1);
+                    let r = lanes[dst];
+                    let x = ((m.x - r.left()) / r.width()).clamp(0.0, 1.0);
+                    let want = (view + (x * span as f32) as usize).saturating_sub(grab);
+                    let to = clips::free_pos(&self.tracks[dst].clips, b - a, want, (dst == src).then_some(k));
+                    let to_x = |f: usize| r.left() + (f as f32 - view as f32) / span as f32 * r.width();
+                    let ghost = Rect::from_min_max(pos2(to_x(to), r.top()), pos2(to_x(to + b - a), r.bottom()));
+                    let color = ui.visuals().warn_fg_color;
+                    ui.painter().rect_filled(ghost, 6.0, color.gamma_multiply(0.2));
+                    ui.painter().rect_stroke(ghost, 6.0, Stroke::new(3.0_f32, color));
+                    if ui.input(|i| i.pointer.any_released()) {
+                        self.drag = None;
+                        self.move_clip(src, k, dst, to);
+                    }
+                }
+                if !ui.input(|i| i.pointer.any_down()) { self.drag = None; }
+            }
+            if let Some((a, b)) = swap {
+                if b < self.tracks.len() {
+                    self.stop();
+                    self.snapshot();
+                    self.tracks.swap(a, b);
+                    self.active = b;
+                }
             }
         });
         ui.add(egui::Slider::new(&mut self.view, 0..=max_view).show_value(false).text("rolar"));
