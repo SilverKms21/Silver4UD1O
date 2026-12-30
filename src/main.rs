@@ -9,10 +9,15 @@ use std::time::Instant;
 #[derive(Clone)]
 struct Track { name: String, audio: Audio, vol: f32, mute: bool, solo: bool, pan: f32 }
 
-struct Rec { _stream: cpal::Stream, buf: Arc<Mutex<Vec<f32>>>, rate: u32, ch: usize, at: usize }
+struct Rec { _stream: cpal::Stream, buf: Arc<Mutex<Vec<f32>>>, rate: u32, ch: usize, at: usize, peaks: Vec<f32>, done: usize }
+
+#[derive(Default)]
+struct Master { peaks: Vec<f32>, lufs: f32, peak: f32, key: Vec<(f32, f32, bool, bool)>, valid: bool }
 
 #[derive(Default)]
 struct App {
+    master: Master,
+    master_db: f32,
     tracks: Vec<Track>,
     undo: Vec<Vec<Track>>,
     active: usize,
@@ -77,11 +82,12 @@ fn open_mic(at: usize, name: Option<&str>) -> Result<Rec, String> {
         f => return Err(format!("formato não suportado: {f}")),
     }.map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
-    Ok(Rec { _stream: stream, buf, rate: c.sample_rate.0, ch: c.channels as usize, at })
+    Ok(Rec { _stream: stream, buf, rate: c.sample_rate.0, ch: c.channels as usize, at, peaks: Vec::new(), done: 0 })
 }
 
 impl App {
     fn snapshot(&mut self) {
+        self.master.valid = false;
         self.undo.push(self.tracks.clone());
         if self.undo.len() > 10 { self.undo.remove(0); }
     }
@@ -178,7 +184,7 @@ impl App {
     /// Para a reprodução e, se houver gravação, cria a nova faixa
     fn stop(&mut self) {
         self.stop_play();
-        let Some(Rec { _stream, buf, rate, ch, at }) = self.rec.take() else { return };
+        let Some(Rec { _stream, buf, rate, ch, at, .. }) = self.rec.take() else { return };
         drop(_stream);
         let raw = buf.lock().map(|b| b.clone()).unwrap_or_default();
         if raw.len() < ch { return; }
@@ -195,6 +201,7 @@ impl App {
         self.stop();
         match open_mic(self.sel.0, self.mic.as_deref()) {
             Ok(r) => {
+                if self.tracks.is_empty() { self.rate = r.rate; }
                 self.rec = Some(r);
                 self.start(); // toca as outras faixas como guia
                 self.status = "Gravando... use fones para evitar retorno".into();
@@ -218,7 +225,8 @@ impl App {
 
     fn export(&mut self) {
         self.stop();
-        let m = self.mix();
+        let mut m = self.mix();
+        m.gain(lin(self.master_db));
         if m.data.is_empty() { return; }
         let d = rfd::FileDialog::new().add_filter("WAV", &["wav"]).set_file_name("mixagem.wav");
         let Some(p) = d.save_file() else { return };

@@ -158,28 +158,161 @@ impl App {
         });
     }
 
-    fn timeline(&mut self, ui: &mut egui::Ui) {
-        let span = ((self.longest().max(self.rate as usize * 30) as f32 / self.zoom) as usize).max(100);
-        let max_view = self.longest().saturating_sub(span);
-        self.view = self.view.min(max_view);
-        let view = self.view;
-        let rate = self.rate.max(1) as f32;
-        let playing = self.position();
+    fn seek(&mut self, f: usize) {
+        if self.rec.is_some() { return; }
+        let playing = self.position().is_some();
+        self.stop();
+        self.sel = (f, f);
+        if playing { self.start(); }
+    }
 
+    fn ruler(&mut self, ui: &mut egui::Ui, view: usize, span: usize, playing: Option<usize>) {
         ui.horizontal(|ui| {
-            ui.allocate_space(vec2(SIDE, 24.0));
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-            for i in 0..=8 {
-                let x = r.left() + r.width() * i as f32 / 8.0;
-                let s = (view as f32 + span as f32 * i as f32 / 8.0) / rate;
-                ui.painter().vline(x, r.bottom() - 6.0..=r.bottom(), Stroke::new(1.0, Color32::GRAY));
-                ui.painter().text(pos2(x + 3.0, r.top()), Align2::LEFT_TOP,
-                    format!("{}:{:04.1}", (s / 60.0) as u32, s % 60.0), FontId::monospace(11.0), Color32::GRAY);
+            ui.allocate_ui(vec2(SIDE, 34.0), |ui| {
+                ui.set_min_width(SIDE);
+                ui.strong("Timeline");
+            });
+            let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 34.0), Sense::click_and_drag());
+            let r = resp.rect;
+            let p = p.with_clip_rect(r);
+            let rate = self.rate.max(1) as f32;
+            let to_x = |f: f32| r.left() + (f - view as f32) / span as f32 * r.width();
+            p.rect_filled(r, 6.0, Color32::from_rgb(36, 40, 54));
+            if self.sel.1 > self.sel.0 {
+                let s = Rect::from_min_max(pos2(to_x(self.sel.0 as f32), r.top()), pos2(to_x(self.sel.1 as f32), r.bottom()));
+                p.rect_filled(s, 0.0, ACCENT.gamma_multiply(0.4));
+            }
+            // intervalo entre marcas, conforme o zoom
+            let secs = span as f32 / rate;
+            let step = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0]
+                .into_iter().find(|s| secs / s <= 10.0).unwrap_or(1800.0);
+            let mut n = (view as f32 / rate / step).floor();
+            while n * step * rate <= (view + span) as f32 {
+                let t = n * step;
+                let x = to_x(t * rate);
+                p.vline(x, r.bottom() - 12.0..=r.bottom(), Stroke::new(1.0_f32, Color32::GRAY));
+                for k in 1..5 {
+                    p.vline(to_x((t + step * k as f32 / 5.0) * rate), r.bottom() - 5.0..=r.bottom(),
+                        Stroke::new(1.0_f32, Color32::DARK_GRAY));
+                }
+                p.text(pos2(x + 3.0, r.top() + 3.0), Align2::LEFT_TOP,
+                    format!("{}:{:04.1}", (t / 60.0) as u32, t % 60.0), FontId::monospace(11.0), Color32::LIGHT_GRAY);
+                n += 1.0;
+            }
+            let head = playing.unwrap_or(self.sel.0) as f32;
+            p.vline(to_x(head), r.y_range(), Stroke::new(2.0_f32, Color32::YELLOW));
+            p.circle_filled(pos2(to_x(head), r.top() + 4.0), 4.0, Color32::YELLOW);
+            if let Some(m) = resp.interact_pointer_pos() {
+                if resp.clicked() || resp.drag_stopped() {
+                    let x = ((m.x - r.left()) / r.width()).clamp(0.0, 1.0);
+                    self.seek(view + (x * span as f32) as usize);
+                }
             }
         });
+    }
+
+    /// Processa só as amostras novas (picos a cada 10 ms); devolve o fim da gravação
+    fn update_live(&mut self) -> usize {
+        let project = self.rate.max(1) as usize;
+        let gain = self.mic_gain;
+        let Some(rec) = self.rec.as_mut() else { return 0 };
+        let block = (rec.rate as usize / 100).max(1) * rec.ch;
+        if let Ok(b) = rec.buf.lock() {
+            while rec.done + block <= b.len() {
+                let pk = b[rec.done..rec.done + block].iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                rec.peaks.push((pk * gain).min(1.0));
+                rec.done += block;
+            }
+        }
+        rec.at + rec.peaks.len() * project / 100
+    }
+
+    fn live(&self, ui: &mut egui::Ui, view: usize, span: usize) {
+        let Some(rec) = &self.rec else { return };
+        ui.horizontal(|ui| {
+            ui.allocate_ui(vec2(SIDE, 110.0), |ui| {
+                ui.set_min_width(SIDE);
+                ui.colored_label(Color32::RED, "⏺ Gravando");
+                ui.monospace(time(rec.peaks.len() as f32 / 100.0));
+            });
+            let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 110.0), Sense::hover());
+            let r = resp.rect;
+            p.rect_filled(r, 8.0, Color32::from_rgb(40, 16, 20));
+            let per = (self.rate.max(1) as f32 / 100.0).max(1.0);
+            for x in 0..r.width() as usize {
+                let f = |x: usize| (view + x * span / r.width() as usize).saturating_sub(rec.at);
+                if view + (x + 1) * span / r.width() as usize <= rec.at { continue; }
+                let a = (f(x) as f32 / per) as usize;
+                let b = ((f(x + 1) as f32 / per) as usize).max(a + 1).min(rec.peaks.len());
+                if a >= b { continue; }
+                let h = rec.peaks[a..b].iter().fold(0.0f32, |m, v| m.max(*v)) * 52.0;
+                p.vline(r.left() + x as f32, r.center().y - h..=r.center().y + h,
+                    Stroke::new(1.0_f32, Color32::from_rgb(255, 100, 110)));
+            }
+        });
+    }
+
+    fn master_view(&mut self, ui: &mut egui::Ui) {
+        let key: Vec<_> = self.tracks.iter().map(|t| (t.vol, t.pan, t.mute, t.solo)).collect();
+        // recalcula só quando algo muda e o mouse está solto
+        if (!self.master.valid || key != self.master.key) && !ui.input(|i| i.pointer.any_down()) {
+            let m = self.mix();
+            let per = (m.data.len() / 1000).max(2);
+            self.master = Master {
+                peaks: m.data.chunks(per).map(|c| c.iter().fold(0.0f32, |a, s| a.max(s.abs()))).collect(),
+                lufs: if m.data.is_empty() { -70.0 } else { m.lufs() },
+                peak: m.peak(), key, valid: true,
+            };
+        }
+        let gain = lin(self.master_db);
+        ui.horizontal(|ui| {
+            ui.allocate_ui(vec2(SIDE, 70.0), |ui| {
+                ui.set_min_width(SIDE);
+                ui.strong("MASTER");
+                ui.add(egui::Slider::new(&mut self.master_db, -30.0..=12.0).text("dB"));
+                let peak = db(self.master.peak * gain);
+                let color = if peak > -1.0 { Color32::RED } else { Color32::LIGHT_GRAY };
+                ui.small(format!("{:.1} LUFS", self.master.lufs + self.master_db));
+                ui.colored_label(color, format!("pico {:.1} dBFS", peak));
+            });
+            ui.vertical(|ui| meter(ui, "Saída", self.output_peak() * gain));
+            let (resp, p) = ui.allocate_painter(vec2(ui.available_width(), 70.0), Sense::click());
+            let r = resp.rect;
+            p.rect_filled(r, 8.0, Color32::from_rgb(14, 16, 23));
+            let n = self.master.peaks.len().max(1) as f32;
+            for (i, v) in self.master.peaks.iter().enumerate() {
+                let h = (v * gain).min(1.0) * 33.0;
+                p.vline(r.left() + i as f32 / n * r.width(), r.center().y - h..=r.center().y + h,
+                    Stroke::new(1.0_f32, Color32::from_rgb(70, 215, 140)));
+            }
+            let total = self.longest().max(1) as f32;
+            let x = r.left() + (self.position().unwrap_or(self.sel.0) as f32 / total).min(1.0) * r.width();
+            p.vline(x, r.y_range(), Stroke::new(2.0_f32, Color32::YELLOW));
+            if let Some(m) = resp.interact_pointer_pos().filter(|_| resp.clicked()) {
+                self.seek(((m.x - r.left()) / r.width() * total) as usize);
+            }
+        });
+    }
+
+    fn timeline(&mut self, ui: &mut egui::Ui) {
+        let rec_end = self.update_live();
+        let total = self.longest().max(rec_end);
+        let span = ((total.max(self.rate as usize * 30) as f32 / self.zoom) as usize).max(100);
+        let max_view = total.saturating_sub(span);
+        // a visualização acompanha a gravação e a reprodução
+        let head = if self.rec.is_some() { Some(rec_end) } else { self.position() };
+        if let Some(h) = head {
+            if h < self.view || h > self.view + span * 9 / 10 { self.view = h.saturating_sub(span / 10); }
+        }
+        self.view = self.view.min(max_view);
+        let view = self.view;
+        let playing = self.position();
+
+        self.ruler(ui, view, span, playing);
+        if self.rec.is_some() { self.live(ui, view, span); }
 
         egui::ScrollArea::vertical().drag_to_scroll(false).max_height(ui.available_height() - 24.0).show(ui, |ui| {
-            if self.tracks.is_empty() { ui.label("Grave (⏺) ou importe um WAV pelo menu Arquivo."); }
+            if self.tracks.is_empty() && self.rec.is_none() { ui.label("Grave (⏺) ou importe um WAV pelo menu Arquivo."); }
             for i in 0..self.tracks.len() {
                 ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(vec2(SIDE, 150.0), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -222,18 +355,18 @@ impl App {
                     let cols = r.width() as usize;
                     for c in 0..au.ch {
                         let mid = r.top() + lane * (c as f32 + 0.5);
-                        p.hline(r.x_range(), mid, Stroke::new(1.0, Color32::from_gray(50)));
+                        p.hline(r.x_range(), mid, Stroke::new(1.0_f32, Color32::from_gray(50)));
                         for x in 0..cols {
                             let a = view + x * span / cols;
                             let b = (view + (x + 1) * span / cols).min(au.frames());
                             if a >= b { continue; }
                             let h = au.data[a * au.ch + c..b * au.ch].iter().step_by(au.ch)
                                 .fold(0.0f32, |m, s| m.max(s.abs())).min(1.0) * lane * 0.47;
-                            p.vline(r.left() + x as f32, mid - h..=mid + h, Stroke::new(1.0, ACCENT));
+                            p.vline(r.left() + x as f32, mid - h..=mid + h, Stroke::new(1.0_f32, ACCENT));
                         }
                     }
-                    p.vline(to_x(self.sel.0), r.y_range(), Stroke::new(1.0, Color32::WHITE));
-                    if let Some(pos) = playing { p.vline(to_x(pos), r.y_range(), Stroke::new(2.0, Color32::YELLOW)); }
+                    p.vline(to_x(self.sel.0), r.y_range(), Stroke::new(1.0_f32, Color32::WHITE));
+                    if let Some(pos) = playing { p.vline(to_x(pos), r.y_range(), Stroke::new(2.0_f32, Color32::YELLOW)); }
                 });
                 ui.add_space(6.0);
             }
@@ -245,7 +378,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if self.play.is_some() || self.rec.is_some() { ctx.request_repaint(); }
-        if let Some((s, ..)) = &self.play { s.set_volume(self.out_vol); }
+        if let Some((s, ..)) = &self.play { s.set_volume(self.out_vol * lin(self.master_db)); }
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
             if self.rec.is_some() || self.position().is_some() { self.stop(); } else { self.start(); }
         }
@@ -269,6 +402,7 @@ impl eframe::App for App {
             });
             ui.small(&self.status);
         });
+        egui::TopBottomPanel::bottom("master").show(ctx, |ui| self.master_view(ui));
         egui::CentralPanel::default().show(ctx, |ui| self.timeline(ui));
     }
 }
