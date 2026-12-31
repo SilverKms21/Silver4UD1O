@@ -52,7 +52,6 @@ impl App {
         }
         if ui.add_enabled(self.my_layout.len() == 7, egui::Button::new(txt("Usar meu layout", "Use my layout"))).clicked() {
             let mine = self.my_layout.clone();
-            ui::set_layout(mine[0] as usize);
             ui::theme(ui.ctx(), self.light);
             self.set_panel_bits(&mine[1..]);
             changed = true;

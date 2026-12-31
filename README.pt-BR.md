@@ -47,7 +47,7 @@ ffmpeg -i video.mp4 -i mixagem.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192
 ```
 
 ## Projetos e layouts
-Os projetos são salvos em `.s4ud`. O salvamento automático roda a cada 5 minutos. O menu **Layout** oferece os estilos Audacity, Audition e FL Studio.
+Os projetos são salvos em `.s4ud`. O salvamento automático roda a cada 5 minutos.
 
 ## Limitações
 - O salvamento automático mantém um único arquivo de recuperação (`~/.silver4ud1o_autosave.s4ud`); salve seu projeto com Ctrl+S.

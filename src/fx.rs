@@ -95,39 +95,87 @@ impl App {
         }
     }
 
-    pub fn fx_window(&mut self, ctx: &egui::Context) {
-        let Some(i) = self.fx_open else { return };
-        if self.fx_values.len() != LIST.len() {
-            self.fx_values = defaults();
+    /// Toca até 10 s do trecho com o efeito, sem alterar a faixa
+    fn preview(&mut self, i: usize) {
+        let Some((a, b)) = self.range() else { return };
+        self.stop();
+        self.open_output();
+        let au = &self.tracks[self.active].audio;
+        let b = b.min(a + 10 * au.rate as usize);
+        let mut part = Audio { data: au.data[a * au.ch..b * au.ch].to_vec(), ch: au.ch, rate: au.rate };
+        (LIST[i].run)(&mut part, &self.fx_values[i]);
+        let Some((_, handle)) = &self.out else { return };
+        if let Ok(sink) = Sink::try_new(handle) {
+            sink.append(SamplesBuffer::new(part.ch as u16, part.rate, part.data));
+            self.play = Some((sink, Instant::now(), a));
         }
-        let fx = &LIST[i];
-        let (mut open, mut apply, mut undo) = (true, false, false);
-        let target = self.range().is_some();
-        let values = &mut self.fx_values[i];
-        egui::Window::new(txt(fx.pt, fx.en)).id(egui::Id::new("fx")).open(&mut open)
-            .collapsible(false).resizable(false)
+    }
+
+    pub fn fx_window(&mut self, ctx: &egui::Context) {
+        let Some(mut i) = self.fx_open else { return };
+        if self.fx_values.len() != LIST.len() { self.fx_values = defaults(); }
+        let (mut open, mut apply, mut undo, mut listen, mut halt) = (true, false, false, false, false);
+        let range = self.range();
+        let seconds = range.map_or(0.0, |(a, b)| (b - a) as f32 / self.rate.max(1) as f32);
+        let track = self.tracks.get(self.active).map(|t| t.name.clone()).unwrap_or_default();
+        egui::Window::new(txt("Efeitos", "Effects")).id(egui::Id::new("fx")).open(&mut open)
+            .collapsible(true).resizable(false)
             .show(ctx, |ui| {
-                ui.set_width(360.0); // largura fixa
-                for (p, v) in fx.params.iter().zip(values.iter_mut()) {
-                    ui.label(txt(p.0, p.1));
-                    ui.spacing_mut().slider_width = 250.0;
-                    ui.add(egui::Slider::new(v, p.2..=p.3).suffix(p.5));
-                }
-                ui.separator();
-                ui.small(txt("Aplica na seleção ou na faixa ativa inteira.", "Applies to the selection or the whole active track."));
-                ui.horizontal(|ui| {
-                    apply = ui.add_enabled(target, egui::Button::new(txt("Aplicar", "Apply"))).clicked();
-                    undo = ui.button(txt("Desfazer", "Undo")).clicked();
-                    if ui.button(txt("Restaurar padrão", "Reset")).clicked() {
-                        for (p, v) in fx.params.iter().zip(values.iter_mut()) { *v = p.4; }
-                    }
+                ui.set_width(640.0); // largura fixa
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(190.0);
+                        egui::ScrollArea::vertical().id_source("fx_list").max_height(430.0).show(ui, |ui| {
+                            for (n, fx) in LIST.iter().enumerate() {
+                                let title = match n {
+                                    0 => Some("PRESETS"),
+                                    4 => Some(txt("EFEITOS", "EFFECTS")),
+                                    13 => Some(txt("EDIÇÃO", "EDIT")),
+                                    _ => None,
+                                };
+                                if let Some(t) = title { ui.add_space(6.0); ui.small(t); }
+                                if ui.selectable_label(n == i, txt(fx.pt, fx.en)).clicked() { i = n; }
+                            }
+                        });
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.set_width(420.0);
+                        let fx = &LIST[i];
+                        ui.heading(txt(fx.pt, fx.en));
+                        ui.small(if range.is_some() { format!("{track}  •  {seconds:.1}s") }
+                            else { txt("Sem áudio na faixa ativa", "No audio in the active track").into() });
+                        ui.separator();
+                        for (p, v) in fx.params.iter().zip(self.fx_values[i].iter_mut()) {
+                            ui.horizontal(|ui| {
+                                ui.add_sized([150.0, 18.0], egui::Label::new(txt(p.0, p.1)));
+                                ui.spacing_mut().slider_width = 170.0;
+                                ui.add(egui::Slider::new(v, p.2..=p.3).suffix(p.5));
+                            });
+                        }
+                        if fx.params.is_empty() { ui.label(txt("Este efeito não tem ajustes.", "This effect has no settings.")); }
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            listen = ui.add_enabled(range.is_some(), egui::Button::new(txt("▶ Ouvir prévia", "▶ Preview"))).clicked();
+                            halt = ui.button(txt("⏹ Parar", "⏹ Stop")).clicked();
+                            if ui.button(txt("Restaurar padrão", "Reset")).clicked() {
+                                for (p, v) in fx.params.iter().zip(self.fx_values[i].iter_mut()) { *v = p.4; }
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            apply = ui.add_enabled(range.is_some(), egui::Button::new(txt("✔ Aplicar", "✔ Apply"))).clicked();
+                            undo = ui.button(txt("↺ Desfazer", "↺ Undo")).clicked();
+                        });
+                    });
                 });
             });
+        if halt { self.stop(); }
+        if listen { self.preview(i); }
         if apply {
             let v = self.fx_values[i].clone();
-            self.effect(|a| (fx.run)(a, &v));
+            self.effect(|a| (LIST[i].run)(a, &v));
         }
         if undo { self.undo_last(); }
-        if !open { self.fx_open = None; }
+        self.fx_open = open.then_some(i);
     }
 }

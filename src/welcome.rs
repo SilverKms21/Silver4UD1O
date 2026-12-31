@@ -138,7 +138,7 @@ impl App {
     pub fn remember(&mut self, p: &Path) {
         self.recent.retain(|r| r != p);
         self.recent.insert(0, p.to_path_buf());
-        self.recent.truncate(6);
+        self.recent.truncate(12);
         self.save_config();
     }
 
@@ -150,74 +150,195 @@ impl App {
             .or_else(|| OutputStream::try_default().ok());
     }
 
-    /// Tela inicial em três colunas: começar, recentes e configurações
+    /// Janela flutuante de boas-vindas, aberta junto com o programa
     pub fn welcome_window(&mut self, ctx: &egui::Context) {
         use super::fx::txt;
-        let (mut start, mut chosen, mut changed) = (false, None, false);
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(30.0);
-            ui.vertical_centered(|ui| ui.heading(tr("Boas-vindas")));
-            ui.add_space(30.0);
-            ui.columns(3, |c| {
-                c[0].heading(tr("Começar"));
-                if c[0].button(txt("Projeto vazio / continuar", "Empty project / continue")).clicked() { start = true; }
-                if c[0].button(tr("Importar WAV…")).clicked() { self.import(); start = true; }
-                if c[0].button(txt("Abrir projeto…", "Open project…")).clicked() {
-                    if let Some(p) = rfd::FileDialog::new().add_filter("Silver4UD1O", &["s4ud"]).pick_file() {
-                        chosen = Some(p);
-                    }
-                }
-                let auto = project::autosave_path();
-                if auto.exists() && c[0].button(txt("Recuperar salvamento automático", "Recover autosave")).clicked() {
-                    chosen = Some(auto);
-                }
-
-                c[1].heading(tr("Arquivos recentes"));
-                if self.recent.is_empty() { c[1].label(tr("Nenhum ainda")); }
-                for p in &self.recent {
-                    let name = p.file_name().unwrap_or_default().to_string_lossy();
-                    if c[1].link(name.as_ref()).on_hover_text(p.display().to_string()).clicked() {
-                        chosen = Some(p.clone());
-                    }
-                }
-
-                let ui = &mut c[2];
-                ui.heading(txt("Configurações", "Settings"));
-                ui.label(tr("Idioma"));
-                ui.horizontal(|ui| {
-                    for (name, en) in [("Português", false), ("English", true)] {
-                        if ui.radio(EN.load(Relaxed) == en, name).clicked() {
-                            EN.store(en, Relaxed);
-                            changed = true;
+        if !self.welcome { return; }
+        let (mut open, mut start, mut chosen, mut changed) = (true, false, None::<PathBuf>, false);
+        egui::Window::new(tr("Boas-vindas")).id(egui::Id::new("welcome")).open(&mut open)
+            .collapsible(false).resizable(false)
+            .default_pos(ctx.screen_rect().center() - egui::vec2(390.0, 270.0))
+            .show(ctx, |ui| {
+                ui.set_width(760.0);
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(170.0);
+                        if ui.selectable_label(!self.home.settings && self.home.kind == 0, txt("Início", "Home")).clicked() {
+                            (self.home.settings, self.home.kind) = (false, 0);
                         }
-                    }
-                });
-                if ui.checkbox(&mut self.light, tr("Tema claro")).changed() {
-                    ui::theme(ctx, self.light);
-                    changed = true;
-                }
-                ui.label("Layout");
-                ui.horizontal(|ui| {
-                    for (n, name) in ["Audacity", "Audition", "FL Studio"].into_iter().enumerate() {
-                        if ui.radio(ui::layout() == n, name).clicked() {
-                            ui::set_layout(n);
-                            ui::theme(ctx, self.light);
-                            changed = true;
+                        for (kind, name) in [(1, txt("Projetos", "Projects")), (2, txt("Áudios", "Audio files"))] {
+                            if ui.selectable_label(!self.home.settings && self.home.kind == kind, name).clicked() {
+                                (self.home.settings, self.home.kind) = (false, kind);
+                            }
                         }
-                    }
+                        if ui.selectable_label(self.home.settings, txt("Configurações", "Settings")).clicked() {
+                            self.home.settings = true;
+                        }
+                        ui.add_space(20.0);
+                        if ui.button(txt("Criar", "Create")).clicked() { start = true; }
+                        if ui.button(txt("Abrir", "Open")).clicked() {
+                            chosen = rfd::FileDialog::new().add_filter("Silver4UD1O / WAV", &["s4ud", "wav"]).pick_file();
+                        }
+                        let auto = project::autosave_path();
+                        if auto.exists() && ui.link(txt("Recuperar salvamento", "Recover autosave")).clicked() {
+                            chosen = Some(auto);
+                        }
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.set_width(560.0);
+                        egui::ScrollArea::vertical().max_height(440.0).min_scrolled_height(440.0).show(ui, |ui| {
+                            if self.home.settings {
+                                changed |= self.home_settings(ui);
+                            } else {
+                                if self.home.kind == 0 { self.home_news(ui, &mut start); }
+                                self.home_recent(ui, &mut chosen);
+                            }
+                        });
+                    });
                 });
-                ui.label(tr("Microfone"));
-                changed |= combo(ui, "w_mic", &self.mics, &mut self.mic);
-                ui.label(tr("Saída de som"));
-                if combo(ui, "w_out", &self.outs, &mut self.output) {
-                    self.stop_play();
-                    self.out = None;
-                    changed = true;
-                }
             });
-        });
         if changed { self.save_config(); }
         if let Some(p) = chosen { self.import_path(p); start = true; }
-        if start { self.welcome = false; }
+        self.welcome = open && !start;
     }
+
+    fn home_news(&mut self, ui: &mut egui::Ui, start: &mut bool) {
+        use super::fx::txt;
+        ui.horizontal(|ui| {
+            ui.strong(txt("Desenvolva suas habilidades", "Build your skills"));
+            let label = if self.home.hide_news { txt("Mostrar sugestões", "Show tips") } else { txt("Ocultar sugestões", "Hide tips") };
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(label).clicked() { self.home.hide_news = !self.home.hide_news; }
+            });
+        });
+        ui.separator();
+        if self.home.hide_news { return; }
+        egui::Frame::none().fill(ui.visuals().faint_bg_color).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                // ilustração: uma forma de onda
+                let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width() * 0.4, 170.0), egui::Sense::hover());
+                ui.painter().rect_filled(r, 0.0, egui::Color32::from_rgb(35, 50, 100));
+                for i in 0..48 {
+                    let h = 8.0 + 60.0 * ((i as f32 * 0.45).sin() * (i as f32 * 0.13).cos()).abs();
+                    let x = r.left() + (i as f32 + 0.5) * r.width() / 48.0;
+                    ui.painter().vline(x, r.center().y - h..=r.center().y + h,
+                        egui::Stroke::new(3.0_f32, egui::Color32::from_rgb(120, 180, 255)));
+                }
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    ui.add_space(30.0);
+                    ui.heading(txt("Novidades: atalhos de teclado", "New: keyboard shortcuts"));
+                    ui.label(txt("Edite mais rápido sem tirar as mãos do teclado.", "Edit faster without leaving the keyboard."));
+                    ui.add_space(14.0);
+                    if ui.add(egui::Button::new(txt("Ver atalhos", "See shortcuts")).rounding(18.0)).clicked() {
+                        self.help = true;
+                        *start = true;
+                    }
+                });
+            });
+        });
+        ui.add_space(18.0);
+    }
+
+    fn home_recent(&mut self, ui: &mut egui::Ui, chosen: &mut Option<PathBuf>) {
+        use super::fx::txt;
+        ui.heading(txt("Recente", "Recent"));
+        ui.horizontal(|ui| {
+            ui.label(txt("Organizar", "Sort"));
+            ui.selectable_value(&mut self.home.by_name, false, txt("Recente", "Recent"));
+            ui.selectable_value(&mut self.home.by_name, true, txt("Nome", "Name"));
+            ui.separator();
+            ui.selectable_value(&mut self.home.list, false, txt("Grade", "Grid"));
+            ui.selectable_value(&mut self.home.list, true, txt("Lista", "List"));
+            ui.separator();
+            ui.add(egui::TextEdit::singleline(&mut self.home.filter)
+                .hint_text(txt("Filtrar arquivos recentes", "Filter recent files")).desired_width(200.0));
+        });
+        ui.add_space(10.0);
+        let name = |p: &PathBuf| p.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let filter = self.home.filter.to_lowercase();
+        let kind = self.home.kind;
+        let mut files: Vec<PathBuf> = self.recent.iter().filter(|p| {
+            let project = p.extension().is_some_and(|e| e == "s4ud");
+            (kind == 0 || (kind == 1) == project) && name(p).to_lowercase().contains(&filter)
+        }).cloned().collect();
+        if self.home.by_name { files.sort_by_key(|p| name(p).to_lowercase()); }
+        if files.is_empty() { ui.label(tr("Nenhum ainda")); return; }
+
+        if self.home.list {
+            for p in files {
+                if ui.link(name(&p)).on_hover_text(p.display().to_string()).clicked() { *chosen = Some(p); }
+            }
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for p in files {
+                // a miniatura da forma de onda é calculada uma vez só
+                let peaks = self.home.thumbs.entry(p.clone()).or_insert_with(|| {
+                    if p.extension().is_some_and(|e| e == "s4ud") { return Vec::new(); }
+                    let Ok(a) = Audio::load(&p) else { return Vec::new() };
+                    let per = (a.data.len() / 60).max(1);
+                    a.data.chunks(per).map(|c| c.iter().fold(0.0f32, |m, s| m.max(s.abs())).min(1.0)).collect()
+                });
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(170.0, 150.0), egui::Sense::click());
+                let fill = if resp.hovered() { ui.visuals().widgets.hovered.bg_fill } else { ui.visuals().faint_bg_color };
+                ui.painter().rect_filled(r, 4.0, fill);
+                let mid = r.top() + 60.0;
+                for (i, v) in peaks.iter().take(60).enumerate() {
+                    let x = r.left() + 14.0 + i as f32 * 2.4;
+                    ui.painter().vline(x, mid - v * 40.0..=mid + v * 40.0,
+                        egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(110, 160, 255)));
+                }
+                if peaks.is_empty() {
+                    ui.painter().text(egui::pos2(r.center().x, mid), egui::Align2::CENTER_CENTER,
+                        txt("PROJETO", "PROJECT"), egui::FontId::proportional(18.0), ui.visuals().text_color());
+                }
+                let short: String = name(&p).chars().take(22).collect();
+                ui.painter().text(egui::pos2(r.center().x, r.bottom() - 18.0), egui::Align2::CENTER_CENTER,
+                    short, egui::FontId::proportional(13.0), ui.visuals().strong_text_color());
+                if resp.on_hover_text(p.display().to_string()).clicked() { *chosen = Some(p); }
+            }
+        });
+    }
+
+    fn home_settings(&mut self, ui: &mut egui::Ui) -> bool {
+        use super::fx::txt;
+        let mut changed = false;
+        ui.heading(txt("Configurações", "Settings"));
+        ui.separator();
+        ui.label(tr("Idioma"));
+        ui.horizontal(|ui| {
+            for (name, en) in [("Português", false), ("English", true)] {
+                if ui.radio(EN.load(Relaxed) == en, name).clicked() {
+                    EN.store(en, Relaxed);
+                    changed = true;
+                }
+            }
+        });
+        if ui.checkbox(&mut self.light, tr("Tema claro")).changed() {
+            ui::theme(ui.ctx(), self.light);
+            changed = true;
+        }
+        ui.label(tr("Microfone"));
+        changed |= combo(ui, "w_mic", &self.mics, &mut self.mic);
+        ui.label(tr("Saída de som"));
+        if combo(ui, "w_out", &self.outs, &mut self.output) {
+            self.stop_play();
+            self.out = None;
+            changed = true;
+        }
+        changed
+    }
+}
+
+#[derive(Default)]
+pub struct Home {
+    settings: bool,
+    by_name: bool,
+    list: bool,
+    hide_news: bool,
+    kind: u8, // 0 tudo, 1 projetos, 2 áudios
+    filter: String,
+    thumbs: std::collections::HashMap<PathBuf, Vec<f32>>,
 }

@@ -23,6 +23,9 @@ struct Master { peaks: Vec<f32>, lufs: f32, peak: f32, key: Vec<(f32, f32, bool,
 
 #[derive(Default)]
 struct App {
+    track_selected: bool,
+    track_clip: Option<Track>,
+    home: welcome::Home,
     dock_flip: bool,
     hide_tools: bool,
     hide_master: bool,
@@ -302,7 +305,8 @@ fn main() -> eframe::Result<()> {
     let mut app = App { window: (1200.0, 800.0), zoom: 1.0, out_vol: 1.0, mic_gain: 1.0, mics, ..Default::default() };
     app.load_config();
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default().with_inner_size([app.window.0, app.window.1]),
+        viewport: eframe::egui::ViewportBuilder::default().with_inner_size([app.window.0, app.window.1])
+            .with_maximized(true),
         ..Default::default()
     };
     eframe::run_native("Silver4UD1O", options, Box::new(|cc| {

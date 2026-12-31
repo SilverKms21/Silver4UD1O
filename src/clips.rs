@@ -127,3 +127,59 @@ impl App {
         self.sel = (to, to + e - s);
     }
 }
+
+impl App {
+    /// Clipe da faixa ativa que está exatamente selecionado
+    pub fn selected_clip(&self) -> Option<usize> {
+        self.tracks.get(self.active)?.clips.iter().position(|&c| c == self.sel)
+    }
+
+    pub fn remove_active_track(&mut self) {
+        if self.rec.is_some() || self.active >= self.tracks.len() { return; }
+        self.stop();
+        self.snapshot();
+        self.tracks.remove(self.active);
+        self.active = self.active.min(self.tracks.len().saturating_sub(1));
+        self.track_selected &= !self.tracks.is_empty();
+    }
+
+    pub fn paste_track(&mut self) {
+        if self.rec.is_some() { return; }
+        let Some(t) = self.track_clip.clone() else { return };
+        self.stop();
+        self.snapshot();
+        let at = (self.active + 1).min(self.tracks.len());
+        self.tracks.insert(at, t);
+        self.active = at;
+    }
+
+    /// Troca a faixa ativa com a de cima ou a de baixo
+    pub fn reorder_track(&mut self, down: bool) {
+        let to = if down { self.active + 1 } else { self.active.wrapping_sub(1) };
+        if self.rec.is_some() || to >= self.tracks.len() { return; }
+        self.stop();
+        self.snapshot();
+        self.tracks.swap(self.active, to);
+        self.active = to;
+    }
+
+    /// Desloca no tempo todo o áudio da faixa ativa
+    pub fn shift_track(&mut self, forward: bool, step: usize) {
+        if self.rec.is_some() { return; }
+        let Some(first) = self.tracks.get(self.active).and_then(|t| t.clips.first()).map(|c| c.0) else { return };
+        let n = if forward { step } else { step.min(first) };
+        if n == 0 { return; }
+        self.stop();
+        self.snapshot();
+        let t = &mut self.tracks[self.active];
+        let samples = n * t.audio.ch;
+        if forward {
+            t.audio.data.splice(0..0, std::iter::repeat(0.0).take(samples));
+        } else {
+            t.audio.data.drain(0..samples);
+        }
+        for c in &mut t.clips {
+            *c = if forward { (c.0 + n, c.1 + n) } else { (c.0 - n, c.1 - n) };
+        }
+    }
+}

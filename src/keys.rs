@@ -12,13 +12,15 @@ const HELP: &[(&str, &str, &str)] = &[
     ("↑ ↓", "Trocar faixa ativa", "Change active track"),
     ("= / -  e  0", "Zoom e ajustar à tela", "Zoom and fit"),
     ("S / J", "Separar / juntar clipe", "Split / join clip"),
-    ("Delete", "Apagar seleção", "Delete selection"),
+    ("Delete", "Apagar seleção ou faixa selecionada", "Delete selection or selected track"),
+    ("Faixa + ← → ↑ ↓", "Mover a faixa selecionada", "Move the selected track"),
+    ("Esc", "Soltar a faixa", "Deselect track"),
     ("Ctrl + X C V A", "Recortar, copiar, colar, selecionar faixa", "Cut, copy, paste, select track"),
     ("Ctrl + Z S O", "Desfazer, salvar, abrir", "Undo, save, open"),
     ("M / L", "Mudo / solo", "Mute / solo"),
     ("N", "Snap", "Snap"),
     ("F5 F6 F9", "Só a timeline, efeitos, mixer", "Timeline only, effects, mixer"),
-    ("1 2 3", "Layout Audacity, Audition, FL Studio", "Audacity, Audition, FL Studio layout"),
+    ("F11", "Tela cheia", "Full screen"),
     ("F1", "Esta ajuda", "This help"),
 ];
 
@@ -37,11 +39,18 @@ impl App {
         for e in events {
             match e {
                 Event::Copy | Event::Cut => {
-                    self.copy(matches!(e, Event::Cut));
+                    let cut = matches!(e, Event::Cut);
+                    if self.track_selected {
+                        self.track_clip = self.tracks.get(self.active).cloned();
+                        if cut { self.remove_active_track(); }
+                    } else {
+                        self.track_clip = None;
+                        self.copy(cut);
+                    }
                     // o "colar" do sistema só dispara se a área de transferência tiver texto
                     ctx.output_mut(|o| o.copied_text = "Silver4UD1O".into());
                 }
-                Event::Paste(_) => self.paste(),
+                Event::Paste(_) => if self.track_clip.is_some() { self.paste_track() } else { self.paste() },
                 _ => {}
             }
         }
@@ -67,12 +76,28 @@ impl App {
         let step = (self.grid as usize).max(1);
         for (key, forward) in [(Key::ArrowLeft, false), (Key::ArrowRight, true)] {
             if !hit(key) { continue; }
+            // faixa ou clipe selecionado: as setas movem o áudio no tempo
+            if self.track_selected { self.shift_track(forward, step); continue; }
+            if let (false, Some(k)) = (shift, self.selected_clip()) {
+                let t = &self.tracks[self.active];
+                let (s, e) = t.clips[k];
+                let want = if forward { s + step } else { s.saturating_sub(step) };
+                let to = clips::free_pos(&t.clips, e - s, want, Some(k));
+                self.move_clip(self.active, k, self.active, to);
+                continue;
+            }
             let move_by = |p: usize| if forward { p + step } else { p.saturating_sub(step) };
             if shift { self.sel.1 = move_by(self.sel.1.max(self.sel.0)).max(self.sel.0); }
             else { let p = move_by(self.sel.0); self.seek(p); }
         }
+        if hit(Key::Escape) { self.track_selected = false; }
+        if self.track_selected {
+            if hit(Key::ArrowUp) { self.reorder_track(false); }
+            if hit(Key::ArrowDown) { self.reorder_track(true); }
+        } else {
         if hit(Key::ArrowUp) { self.active = self.active.saturating_sub(1); }
         if hit(Key::ArrowDown) { self.active = (self.active + 1).min(self.tracks.len().saturating_sub(1)); }
+        }
 
         if hit(Key::Equals) || hit(Key::Plus) { self.zoom = (self.zoom * 1.5).min(512.0); self.view = self.sel.0; }
         if hit(Key::Minus) { self.zoom = (self.zoom / 1.5).max(1.0); }
@@ -83,7 +108,7 @@ impl App {
             let k = self.tracks.get(self.active).and_then(|t| t.clips.iter().position(|c| at >= c.0 && at <= c.1));
             if let Some(k) = k { self.join(self.active, k); }
         }
-        if hit(Key::Delete) { self.delete(); }
+        if hit(Key::Delete) { if self.track_selected { self.remove_active_track(); } else { self.delete(); } }
         if hit(Key::N) { self.snap_on = !self.snap_on; }
         if let Some(t) = self.tracks.get_mut(self.active) {
             if hit(Key::M) { t.mute = !t.mute; }
@@ -96,12 +121,9 @@ impl App {
         }
         if hit(Key::F6) { self.rack_flip = !self.rack_flip; }
         if hit(Key::F9) { self.mixer_flip = !self.mixer_flip; }
-        for (n, key) in [Key::Num1, Key::Num2, Key::Num3].into_iter().enumerate() {
-            if hit(key) {
-                ui::set_layout(n);
-                ui::theme(ctx, self.light);
-                (self.rack_flip, self.mixer_flip) = (false, false);
-            }
+        if hit(Key::F11) {
+            let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
         }
         if hit(Key::F1) { self.help = !self.help; }
     }

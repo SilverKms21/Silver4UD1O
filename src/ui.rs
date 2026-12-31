@@ -8,18 +8,10 @@ const CLIP_COLORS: [Color32; 3] = [
     Color32::from_rgb(150, 80, 200),
 ];
 
-static LAYOUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-pub fn layout() -> usize { LAYOUT.load(std::sync::atomic::Ordering::Relaxed) }
-pub fn set_layout(n: usize) { LAYOUT.store(n.min(2), std::sync::atomic::Ordering::Relaxed) }
+pub fn layout() -> usize { 0 } // só o layout original
 
-/// Cor de destaque de cada layout
-fn accent() -> Color32 {
-    match layout() {
-        1 => Color32::from_rgb(30, 170, 150),
-        2 => Color32::from_rgb(240, 140, 40),
-        _ => Color32::from_rgb(110, 140, 255),
-    }
-}
+/// Cor de destaque
+fn accent() -> Color32 { Color32::from_rgb(110, 140, 255) }
 
 pub fn theme(ctx: &egui::Context, light: bool) {
     let rgb = Color32::from_rgb;
@@ -116,22 +108,12 @@ impl App {
                 theme(ui.ctx(), self.light);
                 self.save_config();
             }
-            if ui.button(tr("Boas-vindas")).clicked() {
-                self.welcome = true;
-            }
-            if ui.button("⌨ F1").clicked() { self.help = !self.help; }
-            ui.menu_button(super::fx::txt("Exibir", "View"), |ui| self.view_menu(ui));
-            ui.menu_button("Layout", |ui| {
-                for (n, name) in ["Audacity", "Audition", "FL Studio"].into_iter().enumerate() {
-                    if ui.radio(layout() == n, name).clicked() {
-                        set_layout(n);
-                        self.reset_panels();
-                        theme(ui.ctx(), self.light);
-                        self.save_config();
-                        ui.close_menu();
-                    }
-                }
+            ui.menu_button(super::fx::txt("Janelas", "Windows"), |ui| {
+                if ui.button(tr("Boas-vindas")).clicked() { self.welcome = true; ui.close_menu(); }
+                if ui.button(tr("Efeitos")).clicked() { self.fx_open.get_or_insert(0); ui.close_menu(); }
+                if ui.button(super::fx::txt("Atalhos  (F1)", "Shortcuts  (F1)")).clicked() { self.help = true; ui.close_menu(); }
             });
+            ui.menu_button(super::fx::txt("Exibir", "View"), |ui| self.view_menu(ui));
             ui.menu_button(tr("Arquivo"), |ui| {
                 self.project_menu(ui);
                 if ui.button(tr("Importar WAV…")).clicked() { ui.close_menu(); self.import(); }
@@ -156,6 +138,10 @@ impl App {
             ui.menu_button(tr("Efeitos"), |ui| {
                 self.fx_menu(ui);
             });
+            if self.tracks.is_empty() && self.rec.is_none() {
+                ui.separator();
+                ui.weak(tr("Grave (⏺) ou importe um WAV pelo menu Arquivo."));
+            }
         });
     }
 
@@ -390,11 +376,12 @@ impl App {
         if self.rec.is_some() { self.live(ui, width, view, span); }
 
         let area = egui::ScrollArea::vertical().auto_shrink([false, false]).drag_to_scroll(false).max_height(ui.available_height() - 24.0).show(ui, |ui| {
-            if self.tracks.is_empty() && self.rec.is_none() { ui.label(tr("Grave (⏺) ou importe um WAV pelo menu Arquivo.")); }
             let mut lanes: Vec<Rect> = Vec::new();
             let mut swap = None;
             let mut remove_track = None;
             for i in 0..self.tracks.len() {
+                let shadow = ui.painter().add(egui::Shape::Noop);
+                let card = ui.painter().add(egui::Shape::Noop);
                 // cabeçalho: nome centralizado; arraste para trocar faixas de lugar
                 let size = vec2(SIDE + ui.spacing().item_spacing.x + width, 24.0);
                 let (bar, head_resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
@@ -403,12 +390,14 @@ impl App {
                 if !name.starts_with("Faixa ") && !name.starts_with("Track ") {
                     title = format!("{title}  •  {}", name.chars().take(40).collect::<String>());
                 }
-                let fill = if self.active == i { accent().gamma_multiply(0.45) } else { ui.visuals().faint_bg_color };
-                ui.painter().rect_filled(bar, 0.0, fill);
+                let fill = if self.active != i { ui.visuals().widgets.inactive.bg_fill }
+                    else if self.track_selected { accent() }
+                    else { accent().gamma_multiply(0.45) };
+                ui.painter().rect_filled(bar, 8.0, fill);
                 ui.painter().text(bar.center(), Align2::CENTER_CENTER, title,
                     FontId::proportional(14.0), ui.visuals().strong_text_color());
-                if head_resp.clicked() { self.active = i; }
-                if head_resp.drag_started() { self.track_drag = Some(i); }
+                if head_resp.clicked() { self.active = i; self.track_selected = true; }
+                if head_resp.drag_started() { self.active = i; self.track_selected = true; self.track_drag = Some(i); }
                 head_resp.on_hover_cursor(egui::CursorIcon::Grab);
                 let row = ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(vec2(SIDE, 150.0), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -433,6 +422,7 @@ impl App {
                     let to_x = |f: usize| r.left() + (f as f32 - view as f32) / span as f32 * r.width();
                     if let Some(m) = resp.interact_pointer_pos() {
                         self.active = i;
+                        self.track_selected = false;
                         let o = ui.input(|i| i.pointer.press_origin()).unwrap_or(m);
                         let f = frame(o.x);
                         // a barra no topo do clipe seleciona e arrasta; o resto seleciona trecho
@@ -549,11 +539,14 @@ impl App {
                         }
                     }
                 });
-                // moldura da faixa: mais forte na faixa ativa
-                let stroke = if self.active == i { Stroke::new(3.0_f32, accent()) }
-                    else { Stroke::new(1.5_f32, Color32::GRAY) };
-                ui.painter().rect_stroke(row.response.rect.expand(2.0), 0.0, stroke);
-                ui.add_space(12.0);
+                let area = bar.union(row.response.rect).expand(4.0);
+                let below = area.translate(vec2(0.0, 5.0));
+                ui.painter().set(shadow, egui::Shape::rect_filled(below, 12.0, Color32::from_black_alpha(60)));
+                ui.painter().set(card, egui::Shape::rect_filled(area, 12.0, ui.visuals().faint_bg_color));
+                let stroke = if self.active != i { Stroke::new(1.0_f32, Color32::GRAY) }
+                    else { Stroke::new(if self.track_selected { 3.0_f32 } else { 1.5_f32 }, accent()) };
+                ui.painter().rect_stroke(area, 12.0, stroke);
+                ui.add_space(18.0);
             }
             // arrasto de clipe, inclusive para outra faixa
             if let Some((src, k, grab)) = self.drag {
@@ -634,7 +627,6 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if self.welcome { self.welcome_window(ctx); return; }
         if self.play.is_some() || self.rec.is_some() { ctx.request_repaint(); }
         if let Some((s, ..)) = &self.play { s.set_volume(self.out_vol * lin(self.master_db)); }
         self.shortcuts(ctx);
@@ -666,5 +658,6 @@ impl eframe::App for App {
         self.side_panel(ctx);
         egui::CentralPanel::default().show(ctx, |ui| self.timeline(ui));
         self.fx_window(ctx);
+        self.welcome_window(ctx);
     }
 }

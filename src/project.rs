@@ -171,7 +171,6 @@ impl App {
             "snap" => self.snap_on = first > 0.0,
             "view" => self.set_panel_bits(&list),
             "mine" => self.my_layout = list,
-            "layout" => ui::set_layout(first as usize),
             "zoom" => self.zoom = first.clamp(1.0, 512.0),
             "master" => self.master_db = first.clamp(-30.0, 12.0),
             "vol" => self.out_vol = first.clamp(0.0, 1.0),
