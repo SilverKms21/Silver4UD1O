@@ -70,10 +70,13 @@ Settings are stored in `~/.silver4ud1o.conf`.
 | `welcome.rs` | Languages, settings, welcome window |
 
 ## Icons
-[Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme) icons, GPL-3.0 (see `icons/LICENSE-Papirus`), recolored to follow the theme.
+Original icons drawn for this project, in `icons/`.
 
 ## More shortcuts
 Press **F1** inside the program for the full list.
 
 ## Panels
 Use **View** to show or hide panels, float the mixer and save your own layout.
+
+## Formats
+MP3, FLAC, OGG and M4A need FFmpeg (`sudo apt install ffmpeg`). Choose the format in **File > New project**.

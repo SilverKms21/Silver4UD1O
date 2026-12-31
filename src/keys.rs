@@ -20,6 +20,8 @@ const HELP: &[(&str, &str, &str)] = &[
     ("M / L", "Mudo / solo", "Mute / solo"),
     ("N", "Snap", "Snap"),
     ("F5 F6 F9", "Só a timeline, efeitos, mixer", "Timeline only, effects, mixer"),
+    ("Shift + R", "Gravar em faixa nova", "Record on a new track"),
+    ("Ctrl + T / E", "Aparar seleção / exportar", "Trim selection / export"),
     ("F11", "Tela cheia", "Full screen"),
     ("F1", "Esta ajuda", "This help"),
 ];
@@ -56,6 +58,8 @@ impl App {
         }
         if cmd {
             if hit(Key::Z) { self.undo_last(); }
+            if hit(Key::T) { self.trim(); }
+            if hit(Key::E) { self.export(); }
             if hit(Key::S) { self.save_project(shift); }
             if hit(Key::O) {
                 if let Some(p) = rfd::FileDialog::new().add_filter("Silver4UD1O", &["s4ud"]).pick_file() { self.open_project(&p); }
@@ -69,7 +73,13 @@ impl App {
         }
         let busy = self.rec.is_some() || self.position().is_some();
         if hit(Key::Space) { if busy { self.stop(); } else { self.start(); } }
-        if hit(Key::R) { if self.rec.is_some() { self.stop(); } else { self.record(); } }
+        if hit(Key::R) {
+            if self.rec.is_some() { self.stop(); }
+            else {
+                if shift { self.new_track(); } // Shift+R grava em uma faixa nova
+                self.record();
+            }
+        }
         if hit(Key::Home) { self.seek(0); self.view = 0; }
         if hit(Key::End) { let n = self.longest(); self.seek(n); self.view = n; }
 

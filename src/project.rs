@@ -20,7 +20,7 @@ fn num(b: &mut &[u8]) -> Option<usize> { Some(u64::from_le_bytes(take(b, 8)?.try
 fn real(b: &mut &[u8]) -> Option<f32> { Some(f32::from_le_bytes(take(b, 4)?.try_into().ok()?)) }
 fn put(o: &mut Vec<u8>, n: usize) { o.extend((n as u64).to_le_bytes()); }
 
-fn parse(mut b: &[u8]) -> Option<(u32, Vec<Track>)> {
+fn parse(mut b: &[u8]) -> Option<(u32, Vec<Track>, export::Format)> {
     let b = &mut b;
     if take(b, 4)? != b"S4U1" { return None; }
     let rate = num(b)? as u32;
@@ -38,7 +38,11 @@ fn parse(mut b: &[u8]) -> Option<(u32, Vec<Track>)> {
         if !(1..=2).contains(&ch) || rate == 0 || clips.iter().any(|&(s, e)| s > e || e > data.len() / ch) { return None; }
         tracks.push(Track { name, audio: Audio { data, ch, rate }, vol, pan, mute, solo, clips });
     }
-    Some((rate, tracks))
+    let mut f = export::Format::default(); // projetos antigos não têm este trecho
+    if let (Some(kind), Some(ch), Some(depth), Some(kbps)) = (num(b), num(b), num(b), num(b)) {
+        if kind < export::KINDS.len() { f = export::Format { kind, ch, depth, kbps }; }
+    }
+    Some((rate, tracks, f))
 }
 
 impl App {
@@ -59,6 +63,8 @@ impl App {
             put(&mut o, t.audio.data.len());
             for s in &t.audio.data { o.extend(s.to_le_bytes()); }
         }
+        let f = self.format;
+        for n in [f.kind, f.ch, f.depth, f.kbps] { put(&mut o, n); }
         // grava num temporário e renomeia, para não corromper o arquivo anterior
         let tmp = p.with_extension("tmp");
         std::fs::write(&tmp, o)?;
@@ -67,11 +73,12 @@ impl App {
 
     pub fn open_project(&mut self, p: &Path) {
         self.stop();
-        let Some((rate, tracks)) = std::fs::read(p).ok().and_then(|b| parse(&b)) else {
+        let Some((rate, tracks, format)) = std::fs::read(p).ok().and_then(|b| parse(&b)) else {
             self.status = txt("Projeto inválido ou ilegível", "Invalid or unreadable project").into();
             return;
         };
         (self.rate, self.tracks, self.active, self.sel, self.view) = (rate, tracks, 0, (0, 0), 0);
+        self.format = format;
         self.undo.clear();
         self.master.valid = false;
         if p == autosave_path() {
@@ -133,14 +140,7 @@ impl App {
             if hit { ui.close_menu(); }
             hit
         };
-        if item(ui, "Novo projeto", "New project") {
-            self.stop();
-            self.autosave();
-            self.tracks.clear();
-            self.undo.clear();
-            (self.project, self.active, self.sel, self.view, self.rate) = (None, 0, (0, 0), 0, 0);
-            self.master.valid = false;
-        }
+        if item(ui, "Novo projeto…", "New project…") { self.new_open = true; }
         if item(ui, "Abrir projeto…", "Open project…") {
             if let Some(p) = rfd::FileDialog::new().add_filter("Silver4UD1O", &["s4ud"]).pick_file() { self.open_project(&p); }
         }

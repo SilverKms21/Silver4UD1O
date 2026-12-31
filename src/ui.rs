@@ -28,10 +28,9 @@ pub fn theme(ctx: &egui::Context, light: bool) {
     ctx.style_mut(|s| s.spacing.button_padding = vec2(10.0, 6.0));
 }
 
-/// Botão com ícone Papirus, colorido conforme o tema
+/// Botão com ícone colorido
 fn tool(ui: &mut egui::Ui, icon: egui::ImageSource<'static>, text: &str) -> bool {
-    let color = ui.visuals().strong_text_color();
-    let img = egui::Image::new(icon).fit_to_exact_size(vec2(18.0, 18.0)).tint(color);
+    let img = egui::Image::new(icon).fit_to_exact_size(vec2(18.0, 18.0)).tint(ui.visuals().strong_text_color());
     let text = text.trim_start_matches(['✂', '↺', '+', ' ']);
     let button = if text.is_empty() { egui::Button::image(img) } else { egui::Button::image_and_text(img, text) };
     ui.add(button).clicked()
@@ -148,24 +147,24 @@ impl App {
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let big = |ui: &mut egui::Ui, icon: egui::ImageSource<'static>, color: Color32, tip: &str| {
-                let img = egui::Image::new(icon).fit_to_exact_size(vec2(24.0, 24.0)).tint(color);
+                let img = egui::Image::new(icon).fit_to_exact_size(vec2(28.0, 28.0)).tint(color);
                 let b = egui::Button::image(img);
                 ui.add(b.min_size(vec2(46.0, 40.0))).on_hover_text(tip).clicked()
             };
             let white = ui.visuals().strong_text_color();
-            if big(ui, egui::include_image!("../icons/media-playback-pause.svg"), white, tr("Pausar")) { self.pause(); }
-            if big(ui, egui::include_image!("../icons/media-playback-start.svg"), Color32::from_rgb(70, 215, 140), tr("Tocar (Espaço)")) { self.stop(); self.start(); }
-            if big(ui, egui::include_image!("../icons/media-playback-stop.svg"), white, tr("Parar")) { self.stop(); }
-            if big(ui, egui::include_image!("../icons/media-skip-backward.svg"), white, tr("Início")) { self.stop(); self.sel = (0, 0); self.view = 0; }
-            if big(ui, egui::include_image!("../icons/media-skip-forward.svg"), white, tr("Fim")) { self.stop(); let n = self.longest(); self.sel = (n, n); self.view = n; }
-            if big(ui, egui::include_image!("../icons/media-record.svg"), Color32::from_rgb(255, 85, 95), tr("Gravar")) { self.record(); }
+            if big(ui, egui::include_image!("../icons/pause.svg"), Color32::WHITE, tr("Pausar")) { self.pause(); }
+            if big(ui, egui::include_image!("../icons/play.svg"), Color32::WHITE, tr("Tocar (Espaço)")) { self.stop(); self.start(); }
+            if big(ui, egui::include_image!("../icons/stop.svg"), white, tr("Parar")) { self.stop(); }
+            if big(ui, egui::include_image!("../icons/skip-start.svg"), white, tr("Início")) { self.stop(); self.sel = (0, 0); self.view = 0; }
+            if big(ui, egui::include_image!("../icons/skip-end.svg"), white, tr("Fim")) { self.stop(); let n = self.longest(); self.sel = (n, n); self.view = n; }
+            if big(ui, egui::include_image!("../icons/record.svg"), Color32::WHITE, tr("Gravar")) { self.record(); }
             ui.separator();
-            if tool(ui, egui::include_image!("../icons/list-add.svg"), tr("+ Faixa")) { self.new_track(); }
-            if tool(ui, egui::include_image!("../icons/edit-cut.svg"), tr("✂ Dividir (S)")) { self.split(); }
-            if tool(ui, egui::include_image!("../icons/edit-cut.svg"), tr("Recortar")) { self.copy(true); }
-            if tool(ui, egui::include_image!("../icons/edit-copy.svg"), tr("Copiar")) { self.copy(false); }
-            if tool(ui, egui::include_image!("../icons/edit-paste.svg"), tr("Colar")) { self.paste(); }
-            if tool(ui, egui::include_image!("../icons/edit-undo.svg"), tr("↺ Desfazer")) { self.undo_last(); }
+            if tool(ui, egui::include_image!("../icons/add.svg"), tr("+ Faixa")) { self.new_track(); }
+            if tool(ui, egui::include_image!("../icons/cut.svg"), tr("✂ Dividir (S)")) { self.split(); }
+            if tool(ui, egui::include_image!("../icons/cut.svg"), tr("Recortar")) { self.copy(true); }
+            if tool(ui, egui::include_image!("../icons/copy.svg"), tr("Copiar")) { self.copy(false); }
+            if tool(ui, egui::include_image!("../icons/paste.svg"), tr("Colar")) { self.paste(); }
+            if tool(ui, egui::include_image!("../icons/undo.svg"), tr("↺ Desfazer")) { self.undo_last(); }
             ui.separator();
             if tool(ui, egui::include_image!("../icons/zoom-in.svg"), "") { self.zoom = (self.zoom * 2.0).min(512.0); self.view = self.sel.0; }
             if tool(ui, egui::include_image!("../icons/zoom-out.svg"), "") { self.zoom = (self.zoom / 2.0).max(1.0); }
@@ -354,6 +353,12 @@ impl App {
     }
 
     fn timeline(&mut self, ui: &mut egui::Ui) {
+        let widgets = &mut ui.visuals_mut().widgets;
+        for w in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+            w.rounding = 0.0.into();
+            w.bg_stroke = Stroke::NONE;
+            w.expansion = 0.0;
+        }
         let zoom = ui.input(|i| i.zoom_delta());
         if zoom != 1.0 { self.zoom = (self.zoom * zoom).clamp(1.0, 512.0); }
         let rec_end = self.update_live();
@@ -375,12 +380,12 @@ impl App {
         self.tolerance = span as f32 / width * 8.0;
         if self.rec.is_some() { self.live(ui, width, view, span); }
 
+        ui.add_space(16.0); // respiro entre os botões da timeline e as faixas
         let area = egui::ScrollArea::vertical().auto_shrink([false, false]).drag_to_scroll(false).max_height(ui.available_height() - 24.0).show(ui, |ui| {
             let mut lanes: Vec<Rect> = Vec::new();
             let mut swap = None;
             let mut remove_track = None;
             for i in 0..self.tracks.len() {
-                let shadow = ui.painter().add(egui::Shape::Noop);
                 let card = ui.painter().add(egui::Shape::Noop);
                 // cabeçalho: nome centralizado; arraste para trocar faixas de lugar
                 let size = vec2(SIDE + ui.spacing().item_spacing.x + width, 24.0);
@@ -393,7 +398,7 @@ impl App {
                 let fill = if self.active != i { ui.visuals().widgets.inactive.bg_fill }
                     else if self.track_selected { accent() }
                     else { accent().gamma_multiply(0.45) };
-                ui.painter().rect_filled(bar, 8.0, fill);
+                ui.painter().rect_filled(bar, 0.0, fill);
                 ui.painter().text(bar.center(), Align2::CENTER_CENTER, title,
                     FontId::proportional(14.0), ui.visuals().strong_text_color());
                 if head_resp.clicked() { self.active = i; self.track_selected = true; }
@@ -408,7 +413,7 @@ impl App {
                             if tool(ui, egui::include_image!("../icons/up.svg"), "") && i > 0 { swap = Some((i, i - 1)); }
                             if tool(ui, egui::include_image!("../icons/down.svg"), "") { swap = Some((i, i + 1)); }
                             toggle(ui, egui::include_image!("../icons/mute.svg"), &mut t.mute, tr("Mudo"));
-                            toggle(ui, egui::include_image!("../icons/solo.svg"), &mut t.solo, "Solo");
+                            toggle(ui, egui::include_image!("../icons/headphones.svg"), &mut t.solo, "Solo");
                         });
                         if tool(ui, egui::include_image!("../icons/delete.svg"), "") { remove_track = Some(i); }
                         ui.add(egui::Slider::new(&mut t.vol, -30.0..=12.0).text("dB"));
@@ -455,6 +460,7 @@ impl App {
                         let range = hit.map(|k| clips[k]);
                         let item = |ui: &mut egui::Ui, on: bool, text: &str| ui.add_enabled(on, egui::Button::new(text)).clicked();
 
+                        ui.text_edit_singleline(&mut self.tracks[i].name); // renomear a faixa
                         if item(ui, hit.is_some(), tr("Selecionar clipe")) {
                             if let Some(c) = range { self.sel = c; }
                             ui.close_menu();
@@ -528,24 +534,14 @@ impl App {
                         let label = format!("✋ {} {}  •  {:.1}s", tr("Clipe"), k + 1, (e - s) as f32 / self.rate.max(1) as f32);
                         p.with_clip_rect(head.intersect(r)).text(head.left_center() + vec2(8.0, 0.0),
                             Align2::LEFT_CENTER, label, FontId::proportional(11.0), Color32::WHITE);
-                        p.rect_stroke(b, 0.0, Stroke::new(2.0_f32, color));
-                        // barras grossas marcam o começo e o fim
-                        for x in [b.left() + 2.0, b.right() - 2.0] {
-                            p.vline(x, b.y_range(), Stroke::new(4.0_f32, color));
-                        }
-                        // linha de contraste no limite exato de cada clipe
-                        for x in [b.left(), b.right()] {
-                            p.vline(x, b.y_range(), Stroke::new(1.5_f32, ui.visuals().strong_text_color()));
-                        }
+                        p.rect_stroke(b, 0.0, Stroke::new(1.0_f32, color));
                     }
                 });
                 let area = bar.union(row.response.rect).expand(4.0);
-                let below = area.translate(vec2(0.0, 5.0));
-                ui.painter().set(shadow, egui::Shape::rect_filled(below, 12.0, Color32::from_black_alpha(60)));
-                ui.painter().set(card, egui::Shape::rect_filled(area, 12.0, ui.visuals().faint_bg_color));
-                let stroke = if self.active != i { Stroke::new(1.0_f32, Color32::GRAY) }
-                    else { Stroke::new(if self.track_selected { 3.0_f32 } else { 1.5_f32 }, accent()) };
-                ui.painter().rect_stroke(area, 12.0, stroke);
+                ui.painter().set(card, egui::Shape::rect_filled(area, 0.0, ui.visuals().faint_bg_color));
+                let stroke = if self.active != i { Stroke::new(1.0_f32, ui.visuals().widgets.inactive.bg_fill) }
+                    else { Stroke::new(if self.track_selected { 2.0_f32 } else { 1.0_f32 }, accent()) };
+                ui.painter().rect_stroke(area, 0.0, stroke);
                 ui.add_space(18.0);
             }
             // arrasto de clipe, inclusive para outra faixa
@@ -658,6 +654,7 @@ impl eframe::App for App {
         self.side_panel(ctx);
         egui::CentralPanel::default().show(ctx, |ui| self.timeline(ui));
         self.fx_window(ctx);
+        self.new_window(ctx);
         self.welcome_window(ctx);
     }
 }

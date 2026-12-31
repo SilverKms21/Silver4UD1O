@@ -5,6 +5,7 @@ mod fx;
 mod project;
 mod keys;
 mod view;
+mod export;
 use welcome::tr;
 mod clips;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -23,6 +24,9 @@ struct Master { peaks: Vec<f32>, lufs: f32, peak: f32, key: Vec<(f32, f32, bool,
 
 #[derive(Default)]
 struct App {
+    new_open: bool,
+    new_rate: u32,
+    format: export::Format,
     track_selected: bool,
     track_clip: Option<Track>,
     home: welcome::Home,
@@ -265,14 +269,14 @@ impl App {
     }
 
     fn import(&mut self) {
-        let Some(p) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).pick_file() else { return };
+        let Some(p) = rfd::FileDialog::new().add_filter("Audio", &["wav", "mp3", "flac", "ogg", "m4a", "aac", "aiff"]).pick_file() else { return };
         self.import_path(p);
     }
 
     fn import_path(&mut self, p: std::path::PathBuf) {
         if p.extension().is_some_and(|e| e == "s4ud") { return self.open_project(&p); }
         self.stop();
-        match Audio::load(&p) {
+        match export::load_any(&p) {
             Ok(a) if (1..=2).contains(&a.ch) && a.frames() > 0 => {
                 self.snapshot();
                 self.add(p.file_stem().unwrap_or_default().to_string_lossy().into(), a);
@@ -283,19 +287,6 @@ impl App {
         }
     }
 
-    fn export(&mut self) {
-        self.stop();
-        let mut m = self.mix();
-        m.gain(lin(self.master_db));
-        if m.data.is_empty() { return; }
-        let d = rfd::FileDialog::new().add_filter("WAV", &["wav"]).set_file_name("mixagem.wav");
-        let Some(p) = d.save_file() else { return };
-        self.status = match m.save(&p) {
-            Ok(()) => format!("{}: {:.1} LUFS, {} {:.1} dBFS", tr("Exportado"), m.lufs(), tr("pico"), db(m.peak())),
-            Err(e) => format!("{}: {e}", tr("Erro ao exportar")),
-        };
-        if p.exists() { self.remember(&p); }
-    }
 
 }
 
@@ -306,7 +297,9 @@ fn main() -> eframe::Result<()> {
     app.load_config();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default().with_inner_size([app.window.0, app.window.1])
-            .with_maximized(true),
+            .with_maximized(true)
+            .with_app_id("silver4ud1o")
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../icons/app-icon.png")).expect("icone")),
         ..Default::default()
     };
     eframe::run_native("Silver4UD1O", options, Box::new(|cc| {

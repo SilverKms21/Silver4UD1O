@@ -163,6 +163,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(170.0);
+                        ui.add(egui::Image::new(egui::include_image!("../icons/app-icon.svg")).fit_to_exact_size(egui::vec2(128.0, 128.0)));
                         if ui.selectable_label(!self.home.settings && self.home.kind == 0, txt("Início", "Home")).clicked() {
                             (self.home.settings, self.home.kind) = (false, 0);
                         }
@@ -175,9 +176,9 @@ impl App {
                             self.home.settings = true;
                         }
                         ui.add_space(20.0);
-                        if ui.button(txt("Criar", "Create")).clicked() { start = true; }
+                        if ui.button(txt("Criar", "Create")).clicked() { self.new_open = true; start = true; }
                         if ui.button(txt("Abrir", "Open")).clicked() {
-                            chosen = rfd::FileDialog::new().add_filter("Silver4UD1O / WAV", &["s4ud", "wav"]).pick_file();
+                            chosen = rfd::FileDialog::new().add_filter("Silver4UD1O / WAV", &["s4ud", "wav", "mp3", "flac", "ogg", "m4a"]).pick_file();
                         }
                         let auto = project::autosave_path();
                         if auto.exists() && ui.link(txt("Recuperar salvamento", "Recover autosave")).clicked() {
