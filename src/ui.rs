@@ -144,7 +144,7 @@ impl App {
         });
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let big = |ui: &mut egui::Ui, icon: egui::ImageSource<'static>, color: Color32, tip: &str| {
                 let img = egui::Image::new(icon).fit_to_exact_size(vec2(28.0, 28.0)).tint(color);
@@ -310,7 +310,7 @@ impl App {
         });
     }
 
-    fn master_view(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn master_view(&mut self, ui: &mut egui::Ui) {
         let key: Vec<_> = self.tracks.iter().map(|t| (t.vol, t.pan, t.mute, t.solo)).collect();
         // recalcula só quando algo muda e o mouse está solto
         if (!self.master.valid || key != self.master.key) && !ui.input(|i| i.pointer.any_down()) {
@@ -629,10 +629,6 @@ impl eframe::App for App {
         self.tick(ctx);
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             self.menus(ui);
-            if !self.hide_tools && !self.transport_bottom() {
-                ui.separator();
-                self.toolbar(ui);
-            }
         });
         egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
             let r = self.rate.max(1) as f32;
@@ -647,13 +643,8 @@ impl eframe::App for App {
             });
             ui.small(&self.status);
         });
-        // no estilo Audition, o transporte fica embaixo
-        if !self.hide_tools && self.transport_bottom() { egui::TopBottomPanel::bottom("transport").show(ctx, |ui| self.toolbar(ui)); }
-        self.mixer(ctx);
-        if !self.hide_master { egui::TopBottomPanel::bottom("master").show(ctx, |ui| self.master_view(ui)); }
-        self.side_panel(ctx);
+        self.docks(ctx);
         egui::CentralPanel::default().show(ctx, |ui| self.timeline(ui));
-        self.fx_window(ctx);
         self.new_window(ctx);
         self.welcome_window(ctx);
     }

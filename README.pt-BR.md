@@ -80,3 +80,6 @@ Use **Exibir** para mostrar ou ocultar painéis, soltar o mixer e salvar seu lay
 
 ## Formatos
 MP3, FLAC, OGG e M4A precisam do FFmpeg (`sudo apt install ffmpeg`). Escolha o formato em **Arquivo > Novo projeto**.
+
+## Acoplar painéis
+Arraste um painel pelo título até uma borda para acoplar, ou para o meio para soltar.

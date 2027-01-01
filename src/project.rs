@@ -154,8 +154,9 @@ impl App {
     pub fn ui_state(&self) -> String {
         let bits = self.panel_bits().map(|b| (b as u8).to_string()).join(",");
         let mine: Vec<String> = self.my_layout.iter().map(f32::to_string).collect();
-        let mut s = format!("view={bits}\nmine={}\nsnap={}\nlayout={}\nzoom={}\nmaster={}\nvol={}\ngain={}\nwindow={},{}\n",
-            mine.join(","), self.snap_on as u8, ui::layout(), self.zoom, self.master_db, self.out_vol, self.mic_gain, self.window.0, self.window.1);
+        let dock: Vec<String> = self.places.iter().map(u8::to_string).collect();
+        let mut s = format!("dock={}\nview={bits}\nmine={}\nsnap={}\nlayout={}\nzoom={}\nmaster={}\nvol={}\ngain={}\nwindow={},{}\n",
+            dock.join(","), mine.join(","), self.snap_on as u8, ui::layout(), self.zoom, self.master_db, self.out_vol, self.mic_gain, self.window.0, self.window.1);
         for (i, v) in self.fx_values.iter().enumerate() {
             let list: Vec<String> = v.iter().map(f32::to_string).collect();
             s += &format!("fx{i}={}\n", list.join(","));
@@ -171,6 +172,7 @@ impl App {
             "snap" => self.snap_on = first > 0.0,
             "view" => self.set_panel_bits(&list),
             "mine" => self.my_layout = list,
+            "dock" if list.len() == 5 => self.places = list.iter().map(|&x| x as u8).collect(),
             "zoom" => self.zoom = first.clamp(1.0, 512.0),
             "master" => self.master_db = first.clamp(-30.0, 12.0),
             "vol" => self.out_vol = first.clamp(0.0, 1.0),
@@ -184,9 +186,7 @@ impl App {
         }
     }
 
-    pub fn side_panel(&mut self, ctx: &egui::Context) {
-        if (ui::layout() != 0) == self.rack_flip { return; }
-        egui::SidePanel::left("rack").default_width(190.0).width_range(160.0..=340.0).show(ctx, |ui| {
+    pub fn rack_body(&mut self, ui: &mut egui::Ui) {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 // painel de arquivos, como no Audition e no navegador do FL Studio
                 ui.strong(txt("Arquivos", "Files"));
@@ -200,20 +200,9 @@ impl App {
                 ui.strong(txt("Efeitos", "Effects"));
                 self.fx_menu(ui);
             });
-        });
     }
 
-    /// Mixer com faders verticais (layout estilo FL Studio)
-    pub fn mixer(&mut self, ctx: &egui::Context) {
-        if (ui::layout() == 2) == self.mixer_flip { return; }
-        if self.mixer_float {
-            egui::Window::new("Mixer").resizable(false).show(ctx, |ui| self.mixer_body(ui));
-        } else {
-            egui::TopBottomPanel::bottom("mixer").show(ctx, |ui| self.mixer_body(ui));
-        }
-    }
-
-    fn mixer_body(&mut self, ui: &mut egui::Ui) {
+    pub fn mixer_body(&mut self, ui: &mut egui::Ui) {
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {

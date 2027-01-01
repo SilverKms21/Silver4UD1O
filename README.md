@@ -80,3 +80,6 @@ Use **View** to show or hide panels, float the mixer and save your own layout.
 
 ## Formats
 MP3, FLAC, OGG and M4A need FFmpeg (`sudo apt install ffmpeg`). Choose the format in **File > New project**.
+
+## Docking
+Drag a panel by its title to a screen edge to dock it, or away to float it.

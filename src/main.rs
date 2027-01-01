@@ -6,6 +6,7 @@ mod project;
 mod keys;
 mod view;
 mod export;
+mod dock;
 use welcome::tr;
 mod clips;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -24,6 +25,7 @@ struct Master { peaks: Vec<f32>, lufs: f32, peak: f32, key: Vec<(f32, f32, bool,
 
 #[derive(Default)]
 struct App {
+    places: Vec<u8>,
     new_open: bool,
     new_rate: u32,
     format: export::Format,

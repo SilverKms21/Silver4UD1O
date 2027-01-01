@@ -4,7 +4,6 @@ use super::fx::txt;
 use eframe::egui;
 
 impl App {
-    pub fn transport_bottom(&self) -> bool { (ui::layout() == 1) != self.dock_flip }
 
     /// Volta aos painéis padrão do layout atual
     pub fn reset_panels(&mut self) {
@@ -35,11 +34,8 @@ impl App {
         if check(ui, &mut rack, "Arquivos e efeitos  (F6)", "Files and effects  (F6)") { self.rack_flip = rack != (l != 0); }
         let mut mixer = (l == 2) != self.mixer_flip;
         if check(ui, &mut mixer, "Mixer  (F9)", "Mixer  (F9)") { self.mixer_flip = mixer != (l == 2); }
-        check(ui, &mut self.mixer_float, "Mixer em janela flutuante", "Floating mixer");
         let mut tools = !self.hide_tools;
         if check(ui, &mut tools, "Barra de ferramentas", "Toolbar") { self.hide_tools = !tools; }
-        let mut bottom = self.transport_bottom();
-        if check(ui, &mut bottom, "Barra de ferramentas embaixo", "Toolbar at the bottom") { self.dock_flip = bottom != (l == 1); }
         let mut master = !self.hide_master;
         if check(ui, &mut master, "Master", "Master") { self.hide_master = !master; }
         ui.separator();
@@ -59,6 +55,7 @@ impl App {
         }
         if ui.button(txt("Restaurar painéis", "Reset panels")).clicked() {
             self.reset_panels();
+            self.places.clear();
             changed = true;
             ui.close_menu();
         }

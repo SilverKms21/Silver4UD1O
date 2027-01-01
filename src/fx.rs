@@ -111,16 +111,14 @@ impl App {
         }
     }
 
-    pub fn fx_window(&mut self, ctx: &egui::Context) {
+    pub fn fx_body(&mut self, ui: &mut egui::Ui) {
         let Some(mut i) = self.fx_open else { return };
         if self.fx_values.len() != LIST.len() { self.fx_values = defaults(); }
-        let (mut open, mut apply, mut undo, mut listen, mut halt) = (true, false, false, false, false);
+        let (mut apply, mut undo, mut listen, mut halt) = (false, false, false, false);
         let range = self.range();
         let seconds = range.map_or(0.0, |(a, b)| (b - a) as f32 / self.rate.max(1) as f32);
         let track = self.tracks.get(self.active).map(|t| t.name.clone()).unwrap_or_default();
-        egui::Window::new(txt("Efeitos", "Effects")).id(egui::Id::new("fx")).open(&mut open)
-            .collapsible(true).resizable(false)
-            .show(ctx, |ui| {
+        ui.vertical(|ui| {
                 ui.set_width(640.0); // largura fixa
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
@@ -176,6 +174,6 @@ impl App {
             self.effect(|a| (LIST[i].run)(a, &v));
         }
         if undo { self.undo_last(); }
-        self.fx_open = open.then_some(i);
+        self.fx_open = Some(i);
     }
 }
